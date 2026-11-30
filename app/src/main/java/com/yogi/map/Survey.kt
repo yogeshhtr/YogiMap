@@ -510,6 +510,8 @@ fun MainActivity.featurePanel(f: Feature) {
             k.addView(kv("Lat, Lon", Geo.dec(p.lat, p.lon), true).first)
             k.addView(kv("DMS", Geo.dms(p.lat, p.lon)).first)
             k.addView(kv("UTM", Geo.utm(p.lat, p.lon)).first)
+            k.addView(kv("MGRS", Geo.mgrs(p.lat, p.lon)).first)
+            if (Geo.showMutm(p.lat, p.lon)) k.addView(kv("Nepal MUTM", Geo.mutm(p.lat, p.lon)).first)
             if (!p.alt.isNaN()) k.addView(kv("Height", String.format(Locale.US, "%.2f m", p.alt)).first)
             if (p.n > 0) {
                 k.addView(kv("Accuracy", String.format(Locale.US, "±%.2f m", p.acc)).first)
@@ -552,6 +554,7 @@ fun featureText(f: Feature): String {
     for ((i, p) in f.pts.withIndex()) {
         if (f.pts.size > 1) sb.append(i + 1).append(": ")
         sb.append(Geo.dec(p.lat, p.lon)).append("  UTM ").append(Geo.utm(p.lat, p.lon))
+        if (Geo.showMutm(p.lat, p.lon)) sb.append("  MUTM ").append(Geo.mutm(p.lat, p.lon))
         if (!p.alt.isNaN()) sb.append(String.format(Locale.US, "  H %.2f", p.alt))
         sb.append('\n')
     }

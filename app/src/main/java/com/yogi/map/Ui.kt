@@ -202,7 +202,7 @@ fun areaText(m2: Double): String = when {
 
 /** Nepali land units too: 1 ropani = 508.72 m², 1 bigha = 6772.63 m². */
 fun areaNepal(m2: Double): String =
-    String.format(Locale.US, "%.2f ropani · %.2f bigha · %.0f ft²", m2 / 508.72, m2 / 6772.63, m2 * 10.7639)
+    String.format(Locale.US, "%.2f ropani · %.2f bigha · %.0f ft²", m2 / 508.737, m2 / 6772.63, m2 * 10.7639)
 
 fun size(b: Long): String {
     if (b < 1024) return "$b B"

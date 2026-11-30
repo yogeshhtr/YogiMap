@@ -189,6 +189,168 @@ object Geo {
         return String.format(Locale.US, "%d%c %.2f E  %.2f N", zone, band, xy[0], xy[1])
     }
 
+    // ------------------------------------------------------------ any Transverse Mercator, any ellipsoid
+    class Ell(val a: Double, val f: Double)
+    val WGS84 = Ell(A, F)
+    /** Everest 1830 (1937 Adjustment), used by Nepal's Nagarkot datum (EPSG:7015). */
+    val EVEREST = Ell(6377276.345, 1 / 300.8017)
+
+    fun tmXY(lat: Double, lon: Double, el: Ell, lon0: Double, k0: Double, fe: Double, fn: Double): DoubleArray {
+        val a = el.a; val e2 = el.f * (2 - el.f); val ep2 = e2 / (1 - e2)
+        val phi = Math.toRadians(lat)
+        val n = a / sqrt(1 - e2 * sin(phi) * sin(phi))
+        val t = tan(phi) * tan(phi)
+        val c = ep2 * cos(phi) * cos(phi)
+        val aa = cos(phi) * Math.toRadians(lon - lon0)
+        val m = a * ((1 - e2 / 4 - 3 * e2 * e2 / 64 - 5 * e2 * e2 * e2 / 256) * phi -
+                (3 * e2 / 8 + 3 * e2 * e2 / 32 + 45 * e2 * e2 * e2 / 1024) * sin(2 * phi) +
+                (15 * e2 * e2 / 256 + 45 * e2 * e2 * e2 / 1024) * sin(4 * phi) -
+                (35 * e2 * e2 * e2 / 3072) * sin(6 * phi))
+        val x = k0 * n * (aa + (1 - t + c) * aa * aa * aa / 6 + (5 - 18 * t + t * t + 72 * c - 58 * ep2) * aa * aa * aa * aa * aa / 120) + fe
+        val y = k0 * (m + n * tan(phi) * (aa * aa / 2 + (5 - t + 9 * c + 4 * c * c) * aa * aa * aa * aa / 24 +
+                (61 - 58 * t + t * t + 600 * c - 330 * ep2) * aa * aa * aa * aa * aa * aa / 720)) + fn
+        return doubleArrayOf(x, y)
+    }
+
+    fun tmInv(xIn: Double, yIn: Double, el: Ell, lon0: Double, k0: Double, fe: Double, fn: Double): DoubleArray {
+        val a = el.a; val e2 = el.f * (2 - el.f); val ep2 = e2 / (1 - e2)
+        val e1 = (1 - sqrt(1 - e2)) / (1 + sqrt(1 - e2))
+        val x = xIn - fe; val y = yIn - fn
+        val mu = y / k0 / (a * (1 - e2 / 4 - 3 * e2 * e2 / 64 - 5 * e2 * e2 * e2 / 256))
+        val p1 = mu + (3 * e1 / 2 - 27 * e1 * e1 * e1 / 32) * sin(2 * mu) + (21 * e1 * e1 / 16 - 55 * e1 * e1 * e1 * e1 / 32) * sin(4 * mu) +
+                (151 * e1 * e1 * e1 / 96) * sin(6 * mu) + (1097 * e1 * e1 * e1 * e1 / 512) * sin(8 * mu)
+        val s1 = sin(p1); val c1 = cos(p1); val t1 = tan(p1) * tan(p1)
+        val n1 = a / sqrt(1 - e2 * s1 * s1)
+        val cc = ep2 * c1 * c1
+        val r1 = a * (1 - e2) / Math.pow(1 - e2 * s1 * s1, 1.5)
+        val d = x / (n1 * k0)
+        val lat = p1 - (n1 * tan(p1) / r1) * (d * d / 2 - (5 + 3 * t1 + 10 * cc - 4 * cc * cc - 9 * ep2) * d * d * d * d / 24 +
+                (61 + 90 * t1 + 298 * cc + 45 * t1 * t1 - 252 * ep2 - 3 * cc * cc) * d * d * d * d * d * d / 720)
+        val lon = lon0 + Math.toDegrees((d - (1 + 2 * t1 + cc) * d * d * d / 6 +
+                (5 - 2 * cc + 28 * t1 - 3 * cc * cc + 8 * ep2 + 24 * t1 * t1) * d * d * d * d * d / 120) / c1)
+        return doubleArrayOf(Math.toDegrees(lat), lon)
+    }
+
+    private fun ecef(lat: Double, lon: Double, el: Ell): DoubleArray {
+        val e2 = el.f * (2 - el.f); val p = Math.toRadians(lat); val l = Math.toRadians(lon)
+        val n = el.a / sqrt(1 - e2 * sin(p) * sin(p))
+        return doubleArrayOf(n * cos(p) * cos(l), n * cos(p) * sin(l), n * (1 - e2) * sin(p))
+    }
+
+    private fun geodetic(x: Double, y: Double, z: Double, el: Ell): DoubleArray {
+        val e2 = el.f * (2 - el.f)
+        val lon = atan2(y, x); val p = sqrt(x * x + y * y)
+        var lat = atan2(z, p * (1 - e2))
+        repeat(10) {
+            val n = el.a / sqrt(1 - e2 * sin(lat) * sin(lat))
+            val h = p / cos(lat) - n
+            lat = atan2(z, p * (1 - e2 * n / (n + h)))
+        }
+        return doubleArrayOf(Math.toDegrees(lat), Math.toDegrees(lon))
+    }
+
+    // ------------------------------------------------------------ Nepal: Nagarkot datum (Nepal 1981, EPSG:6207) and MUTM
+    /** EPSG:6208 Nepal 1981 → WGS 84 geocentric translations (accuracy about 0.3 m). */
+    private const val NX = 293.17
+    private const val NY = 726.18
+    private const val NZ = 245.36
+
+    fun wgsToNepal(lat: Double, lon: Double): DoubleArray {
+        val c = ecef(lat, lon, WGS84); return geodetic(c[0] - NX, c[1] - NY, c[2] - NZ, EVEREST)
+    }
+
+    fun nepalToWgs(lat: Double, lon: Double): DoubleArray {
+        val c = ecef(lat, lon, EVEREST); return geodetic(c[0] + NX, c[1] + NY, c[2] + NZ, WGS84)
+    }
+
+    /** Nepal's Modified UTM uses 3° zones with central meridians 81°, 84° and 87° E. */
+    fun mutmCm(lon: Double): Int = if (lon < 82.5) 81 else if (lon < 85.5) 84 else 87
+
+    /** WGS84 → Nepal MUTM (Everest 1830, Nagarkot datum, k = 0.9999, FE 500 000 m). */
+    fun mutmXY(lat: Double, lon: Double, cm: Int): DoubleArray {
+        val n = wgsToNepal(lat, lon)
+        return tmXY(n[0], n[1], EVEREST, cm.toDouble(), 0.9999, 500000.0, 0.0)
+    }
+
+    fun mutmToWgs(cm: Int, e: Double, n: Double): DoubleArray {
+        val g = tmInv(e, n, EVEREST, cm.toDouble(), 0.9999, 500000.0, 0.0)
+        return nepalToWgs(g[0], g[1])
+    }
+
+    fun inNepal(lat: Double, lon: Double) = lat in 26.2..30.6 && lon in 80.0..88.3
+
+    fun mutm(lat: Double, lon: Double, cmIn: Int = 0): String {
+        val cm = if (cmIn > 0) cmIn else mutmCm(lon)
+        val xy = mutmXY(lat, lon, cm)
+        return String.format(Locale.US, "%d°E  %.2f E  %.2f N", cm, xy[0], xy[1])
+    }
+
+    /** Show Nepal MUTM rows? Setting: 0 auto (inside Nepal), 1 always, 2 never. */
+    fun showMutm(lat: Double, lon: Double) = when (Store.int("mutmShow", 0)) { 1 -> true; 2 -> false; else -> inNepal(lat, lon) }
+
+    fun nepalGeo(lat: Double, lon: Double): String {
+        val n = wgsToNepal(lat, lon); return dms(n[0], n[1])
+    }
+
+    // ------------------------------------------------------------ more formats
+    /** Degrees and decimal minutes: 27°43.0320′N 85°19.4400′E */
+    fun ddm(lat: Double, lon: Double): String {
+        fun one(v: Double, pos: Char, neg: Char): String {
+            val a = abs(v); val d = a.toInt(); val m = (a - d) * 60
+            return String.format(Locale.US, "%d°%07.4f′%c", d, m, if (v >= 0) pos else neg)
+        }
+        return one(lat, 'N', 'S') + "  " + one(lon, 'E', 'W')
+    }
+
+    /** Military Grid Reference System, 1 m: "45R UL 34769 67000". */
+    fun mgrs(lat: Double, lon: Double): String {
+        if (lat < -80 || lat > 84) return "outside MGRS UTM area"
+        val zone = utmZone(lat, lon)
+        val xy = utmXY(lat, lon, zone, lat < 0)
+        val band = "CDEFGHJKLMNPQRSTUVWXX"[((lat + 80) / 8).toInt().coerceIn(0, 20)]
+        val sets = arrayOf("ABCDEFGH", "JKLMNPQR", "STUVWXYZ")
+        val col = sets[(zone - 1) % 3][((xy[0] / 100000).toInt() - 1).coerceIn(0, 7)]
+        var ri = (xy[1] / 100000).toInt() % 20
+        if (zone % 2 == 0) ri = (ri + 5) % 20
+        val row = "ABCDEFGHJKLMNPQRSTUV"[ri]
+        return String.format(Locale.US, "%d%c %c%c %05d %05d", zone, band, col, row, (xy[0] % 100000).toInt(), (xy[1] % 100000).toInt())
+    }
+
+    /** Web Mercator (EPSG:3857) metres. */
+    fun mercator(lat: Double, lon: Double): DoubleArray =
+        doubleArrayOf(A * Math.toRadians(lon), A * Math.log(tan(Math.PI / 4 + Math.toRadians(lat.coerceIn(-85.0511, 85.0511)) / 2)))
+
+    /** Reads "27.7172, 85.324", "27°43'2\"N 85°19'26\"E", "27 43 2 N 85 19 26 E" or "N27.7 E85.3". */
+    fun parseLatLon(text: String): DoubleArray? {
+        val t = text.trim().uppercase(Locale.US).replace('′', '\'').replace('″', '"').replace("''", "\"")
+        val hemis = Regex("[NSEW]").findAll(t).toList()
+        val halves: List<String> = if (hemis.size >= 2) {
+            val firstEnd = if (t.indexOfFirst { it in "NSEW" } == 0 || Regex("^[NSEW]").containsMatchIn(t)) {
+                hemis[1].range.first
+            } else hemis[0].range.last + 1
+            listOf(t.substring(0, firstEnd), t.substring(firstEnd))
+        } else {
+            val parts = t.split(Regex("[,;]"))
+            if (parts.size == 2) parts else {
+                val nums = Regex("-?\\d+(\\.\\d+)?").findAll(t).map { it.value }.toList()
+                if (nums.size == 2) nums else if (nums.size == 4) listOf(nums[0] + " " + nums[1], nums[2] + " " + nums[3])
+                else if (nums.size == 6) listOf(nums.subList(0, 3).joinToString(" "), nums.subList(3, 6).joinToString(" ")) else return null
+            }
+        }
+        fun one(s: String): Double? {
+            val nums = Regex("-?\\d+(\\.\\d+)?").findAll(s).map { it.value.toDouble() }.toList()
+            if (nums.isEmpty()) return null
+            var v = abs(nums[0]) + (nums.getOrNull(1) ?: 0.0) / 60 + (nums.getOrNull(2) ?: 0.0) / 3600
+            if (nums[0] < 0 || s.contains('S') || s.contains('W')) v = -v
+            return v
+        }
+        var a = one(halves[0]) ?: return null
+        var b = one(halves[1]) ?: return null
+        if (halves[0].contains('E') || halves[0].contains('W')) { val tmp = a; a = b; b = tmp }
+        if (a !in -90.0..90.0 || b !in -180.0..180.0) return null
+        return doubleArrayOf(a, b)
+    }
+
     /** Open Location Code ("plus code"), 10 digits, about 14 m. */
     fun plusCode(lat: Double, lon: Double): String {
         val alpha = "23456789CFGHJMPQRVWX"
@@ -219,6 +381,8 @@ object Geo {
         sb.append(dec(lat, lon)).append('\n')
         sb.append(dms(lat, lon)).append('\n')
         sb.append("UTM ").append(utm(lat, lon)).append('\n')
+        sb.append("MGRS ").append(mgrs(lat, lon)).append('\n')
+        if (showMutm(lat, lon)) sb.append("Nepal MUTM ").append(mutm(lat, lon)).append(" (Nagarkot)\n")
         sb.append("Plus code ").append(plusCode(lat, lon)).append('\n')
         if (alt != null && !alt.isNaN()) sb.append(String.format(Locale.US, "Elevation %.1f m\n", alt))
         sb.append(osmLink(lat, lon))

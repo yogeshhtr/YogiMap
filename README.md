@@ -24,6 +24,11 @@ A clean, open map and field-survey app for Android, in the spirit of Apple Maps 
   - **GeoJSON** and **KML** for QGIS, the web and Google Earth.
   - **CSV** with latitude/longitude and UTM easting/northing for every corner.
   - Coordinates in **UTM** (one zone for the whole job) or **WGS84**. You can also include saved places and tracks.
+- **Converters for engineers:**
+  - *Coordinates:* decimal ⇄ DMS ⇄ degrees-decimal-minutes ⇄ UTM ⇄ MGRS ⇄ **Nepal MUTM (Nagarkot)** ⇄ Nepal 1981 lat/lon ⇄ Web Mercator ⇄ plus code. Input can be lat/lon (any format), UTM or MUTM, and you can copy any line.
+  - *Units:* length (including US survey foot, chain and haat), area (m², ha, acre, ft², **ropani-aana-paisa-daam**, **bigha-kattha-dhur**, with an R-A-P-D breakdown), angle (degrees, gon, mils, radians) and slope (%, degrees, 1:n, ‰).
+  - *Point to point (COGO inverse):* ellipsoidal and grid distance, true, back and grid bearing, ΔE/ΔN in UTM and MUTM, height difference, slope and slope distance.
+- **Nepal MUTM:** Everest 1830 (1937) ellipsoid, Nagarkot datum (Nepal 1981, EPSG:6207). Central meridians are 81°, 84° and 87° E, with scale 0.9999 and false easting 500 000 m, and the datum shift is EPSG:6208 (±0.3 m). The values match PROJ/pyproj to 0.1 mm. They are shown automatically inside Nepal (this can be changed in ⚙) and are available as an export coordinate system for Shapefile and DXF; CSV gets MUTM columns.
 - **Accuracy:** distances use Vincenty's formula on the WGS84 ellipsoid. Areas are worked out in UTM and corrected for the UTM scale factor, so they match QGIS and AutoCAD. Go to coordinates accepts decimal degrees or UTM.
 - **Places:** saved points with a name, note, colour and photo; import and export GPX, KML and CSV.
 - **Tracks:** record routes with the screen off. Shows live distance, time, speed and climb, a height profile, and GPX share. A recording is recovered if the app is killed.

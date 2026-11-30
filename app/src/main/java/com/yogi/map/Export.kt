@@ -17,11 +17,27 @@ class XF(val name: String, val code: String, val layer: String, val desc: String
          val pts: List<SPt>, val time: Long)
 
 /** Coordinate system for exports: WGS84 lat/lon, or one UTM zone (metres) for the whole job. */
-class Crs(val zone: Int, val south: Boolean) {
-    val utm get() = zone > 0
-    fun xy(p: SPt): DoubleArray = if (utm) Geo.utmXY(p.lat, p.lon, zone, south) else doubleArrayOf(p.lon, p.lat)
-    val label: String get() = if (utm) "WGS 84 / UTM zone $zone${if (south) "S" else "N"} (EPSG:${(if (south) 32700 else 32600) + zone})" else "WGS 84 (EPSG:4326)"
-    fun prj(): String = if (!utm)
+class Crs(val zone: Int, val south: Boolean, val nepalCm: Int = 0) {
+    val nepal get() = nepalCm > 0
+    val utm get() = zone > 0 && !nepal
+    /** Coordinates are in metres (UTM or MUTM). */
+    val metric get() = utm || nepal
+    fun xy(p: SPt): DoubleArray = when {
+        nepal -> Geo.mutmXY(p.lat, p.lon, nepalCm)
+        utm -> Geo.utmXY(p.lat, p.lon, zone, south)
+        else -> doubleArrayOf(p.lon, p.lat)
+    }
+    val label: String get() = when {
+        nepal -> "Nepal MUTM, central meridian $nepalCm°E (Everest 1830, Nagarkot datum / Nepal 1981, k=0.9999, FE 500000)"
+        utm -> "WGS 84 / UTM zone $zone${if (south) "S" else "N"} (EPSG:${(if (south) 32700 else 32600) + zone})"
+        else -> "WGS 84 (EPSG:4326)"
+    }
+    fun prj(): String = if (nepal)
+        "PROJCS[\"Nepal_Nagarkot_TM_$nepalCm\",GEOGCS[\"GCS_Nepal_Nagarkot\",DATUM[\"D_Nepal_Nagarkot\",SPHEROID[\"Everest_1830\",6377276.345,300.8017]," +
+        "TOWGS84[293.17,726.18,245.36,0,0,0,0]],PRIMEM[\"Greenwich\",0.0],UNIT[\"Degree\",0.0174532925199433]],PROJECTION[\"Transverse_Mercator\"]," +
+        "PARAMETER[\"False_Easting\",500000.0],PARAMETER[\"False_Northing\",0.0],PARAMETER[\"Central_Meridian\",$nepalCm.0]," +
+        "PARAMETER[\"Scale_Factor\",0.9999],PARAMETER[\"Latitude_Of_Origin\",0.0],UNIT[\"Meter\",1.0]]"
+    else if (!utm)
         "GEOGCS[\"GCS_WGS_1984\",DATUM[\"D_WGS_1984\",SPHEROID[\"WGS_1984\",6378137.0,298.257223563]],PRIMEM[\"Greenwich\",0.0],UNIT[\"Degree\",0.0174532925199433]]"
     else "PROJCS[\"WGS_1984_UTM_Zone_$zone${if (south) "S" else "N"}\",GEOGCS[\"GCS_WGS_1984\",DATUM[\"D_WGS_1984\",SPHEROID[\"WGS_1984\",6378137.0,298.257223563]]," +
         "PRIMEM[\"Greenwich\",0.0],UNIT[\"Degree\",0.0174532925199433]],PROJECTION[\"Transverse_Mercator\"],PARAMETER[\"False_Easting\",500000.0]," +
@@ -115,7 +131,7 @@ object Export {
     private fun q(s: String) = if (s.contains(',') || s.contains('"') || s.contains('\n')) "\"" + s.replace("\"", "\"\"") + "\"" else s
 
     fun csv(list: List<XF>, crs: Crs): String {
-        val sb = StringBuilder("name,code,layer,type,vertex,latitude,longitude,easting,northing,utm_zone,elev_m,acc_m,samples,length_m,area_m2,description,time\n")
+        val sb = StringBuilder("name,code,layer,type,vertex,latitude,longitude,easting,northing,utm_zone,mutm_easting,mutm_northing,mutm_cm,elev_m,acc_m,samples,length_m,area_m2,description,time\n")
         for (f in list) {
             val l = if (f.type > 0) f3(len(f)) else ""
             val a = if (f.type == 2) f3(area(f)) else ""
@@ -125,6 +141,12 @@ object Export {
                 sb.append(q(f.name)).append(',').append(q(f.code)).append(',').append(q(f.layer)).append(',').append(Survey.types[f.type]).append(',')
                     .append(i + 1).append(',').append(f6(p.lat)).append(',').append(f6(p.lon)).append(',').append(f3(xy[0])).append(',').append(f3(xy[1])).append(',')
                     .append(zone).append(if (p.lat < 0) "S" else "N").append(',')
+                if (Geo.inNepal(p.lat, p.lon) || crs.nepal) {
+                    val cm = if (crs.nepal) crs.nepalCm else Geo.mutmCm(p.lon)
+                    val m = Geo.mutmXY(p.lat, p.lon, cm)
+                    sb.append(f3(m[0])).append(',').append(f3(m[1])).append(',').append(cm).append(',')
+                } else sb.append(",,,")
+                sb
                     .append(if (p.alt.isNaN()) "" else f3(p.alt)).append(',').append(if (p.acc.isNaN()) "" else f3(p.acc)).append(',').append(p.n).append(',')
                     .append(if (i == 0) l else "").append(',').append(if (i == 0) a else "").append(',').append(q(f.desc)).append(',').append(t(f.time)).append('\n')
             }
@@ -161,8 +183,8 @@ object Export {
             }
             if (f.name.isNotBlank()) {
                 val cx = xy.sumOf { it[0] } / xy.size; val cy = xy.sumOf { it[1] } / xy.size
-                val off = if (crs.utm) textH * 0.6 else textH * 0.6 / 111000
-                val h = if (crs.utm) textH else textH / 111000
+                val off = if (crs.metric) textH * 0.6 else textH * 0.6 / 111000
+                val h = if (crs.metric) textH else textH / 111000
                 g(0, "TEXT"); g(8, l + "_TEXT"); g(10, num(cx + off)); g(20, num(cy + off)); g(30, "0.0"); g(40, num(h))
                 g(1, (f.name + if (f.code.isNotBlank()) " " + f.code else "").replace('\n', ' '))
             }
@@ -303,7 +325,10 @@ fun MainActivity.exportDialog() {
         val best = Export.bestCrs(list)
         crsRow.addView(chip("UTM zone ${best.zone}${if (best.south) "S" else "N"} (metres)", crsMode == 1) { crsMode = 1; Store.setInt("expCrs", 1); draw() })
         crsRow.addView(chip("WGS84 lat/lon", crsMode == 0) { crsMode = 0; Store.setInt("expCrs", 0); draw() })
-        info.text = "${list.size} features. Use UTM for AutoCAD (real metres). GeoJSON and KML are always WGS84."
+        val all = list.flatMap { it.pts }
+        val cLon = if (all.isEmpty()) 84.0 else all.sumOf { it.lon } / all.size
+        crsRow.addView(chip("Nepal MUTM ${Geo.mutmCm(cLon)}°E (Nagarkot)", crsMode == 2) { crsMode = 2; Store.setInt("expCrs", 2); draw() })
+        info.text = "${list.size} features. Use UTM or Nepal MUTM for AutoCAD (real metres). GeoJSON and KML are always WGS84. CSV always has lat/lon, UTM and (in Nepal) MUTM."
     }
     col.addView(label("Include", 14f, C.SUB, true))
     col.addView(HorizontalScrollView(this).apply { addView(inc) })
@@ -316,7 +341,12 @@ fun MainActivity.exportDialog() {
     for ((i, fmt) in formats.withIndex()) col.addView(button(fmt, C.CARD2, C.ACCENT) {
         val list = Export.collect(incSurvey, incPlaces, incTracks)
         if (list.isEmpty()) { toast("Nothing to export"); return@button }
-        val crs = if (crsMode == 1) Export.bestCrs(list) else Crs(0, false)
+        val pts = list.flatMap { it.pts }
+        val crs = when (crsMode) {
+            1 -> Export.bestCrs(list)
+            2 -> Crs(0, false, Geo.mutmCm(pts.sumOf { it.lon } / pts.size))
+            else -> Crs(0, false)
+        }
         val d = dayKey()
         when (i) {
             0 -> exportBytes("YogiMap-$d-shp.zip", "application/zip", Export.shapefileZip(list, crs))

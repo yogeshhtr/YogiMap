@@ -28,6 +28,8 @@ fun MainActivity.gpsPanel(): Unit = panel("My position") { b ->
     val (r2, vDms) = kv("DMS", "–")
     val (r3, vUtm) = kv("UTM", "–")
     val (r4, vPlus) = kv("Plus code", "–")
+    val (rMg, vMg) = kv("MGRS", "–")
+    val (rMu, vMu) = kv("Nepal MUTM", "–")
     val (r5, vAlt) = kv("Altitude", "–", true)
     val (r6, vAcc) = kv("Accuracy", "–")
     val (r7, vSpd) = kv("Speed", "–")
@@ -35,7 +37,7 @@ fun MainActivity.gpsPanel(): Unit = panel("My position") { b ->
     val (r9, vSat) = kv("Satellites", "–")
     val (r10, vSys) = kv("Systems", "–")
     val (r11, vFix) = kv("Fix", "–")
-    for (r in listOf(r1, r2, r3, r4)) c.addView(r)
+    for (r in listOf(r1, r2, r3, rMg, rMu, r4)) c.addView(r)
     c.addView(divider())
     for (r in listOf(r5, r6, r7, r8)) c.addView(r)
     c.addView(divider())
@@ -57,6 +59,10 @@ fun MainActivity.gpsPanel(): Unit = panel("My position") { b ->
             vDms.text = Geo.dms(l.latitude, l.longitude)
             vUtm.text = Geo.utm(l.latitude, l.longitude)
             vPlus.text = Geo.plusCode(l.latitude, l.longitude)
+            vMg.text = Geo.mgrs(l.latitude, l.longitude)
+            val showMu = Geo.showMutm(l.latitude, l.longitude)
+            rMu.visibility = if (showMu) android.view.View.VISIBLE else android.view.View.GONE
+            if (showMu) vMu.text = Geo.mutm(l.latitude, l.longitude)
             vAlt.text = if (!l.hasAltitude()) "–" else {
                 val msl = if (Build.VERSION.SDK_INT >= 34 && l.hasMslAltitude()) String.format(Locale.US, "%.0f m above sea", l.mslAltitudeMeters) else null
                 msl ?: String.format(Locale.US, "%.0f m (GPS)", l.altitude)
@@ -98,6 +104,8 @@ fun MainActivity.showPoint(lat: Double, lon: Double, title: String, saved: Pt? =
         k.addView(kv("Lat, Lon", Geo.dec(lat, lon), true).first)
         k.addView(kv("DMS", Geo.dms(lat, lon)).first)
         k.addView(kv("UTM", Geo.utm(lat, lon)).first)
+        k.addView(kv("MGRS", Geo.mgrs(lat, lon)).first)
+        if (Geo.showMutm(lat, lon)) k.addView(kv("Nepal MUTM", Geo.mutm(lat, lon)).first)
         k.addView(kv("Plus code", Geo.plusCode(lat, lon)).first)
         if (saved != null && !saved.alt.isNaN()) k.addView(kv("GPS height", String.format(Locale.US, "%.0f m", saved.alt)).first)
         val (er, ev) = kv("Ground height", "checking…")
@@ -403,6 +411,9 @@ fun MainActivity.toolsPanel(): Unit = panel("Tools") { b ->
     tool("📏", "Measure distance and area", "Tap points on the map: length, area, ropani") { measurePanel() }
     tool("🧭", "Compass", "Bearing, back bearing, target, mils") { showTab(MainActivity.T_COMPASS) }
     tool("🔍", "Search places", "Find a town, shop, temple, address") { searchPanel("") }
+    tool("🔁", "Coordinate converter", "Lat/Lon ⇄ DMS ⇄ UTM ⇄ MGRS ⇄ Nepal MUTM (Nagarkot)") { converterPanel() }
+    tool("📐", "Point to point (inverse)", "Distance, bearing, ΔE ΔN, slope between two points") { cogoPanel() }
+    tool("🧮", "Unit converter", "Length, area (ropani, bigha), angle, slope") { unitsPanel() }
     tool("🎯", "Go to coordinates", "Decimal degrees or UTM") { gotoPanel() }
     tool("🚗", "Route", "Long-press a place, then tap Route") { toast("Long-press the place you want to go to, then tap 🧭 Route") }
     tool("🗺", "Map styles", "OSM, topo, satellite, NASA, Google, Esri, Tianditu") { layersPanel() }
@@ -531,6 +542,7 @@ fun MainActivity.settingsPanel(): Unit = panel("Settings") { b ->
 
     val s = section("SURVEY ACCURACY")
     val accs = listOf(5, 10, 20, 50)
+    row(s, "Show Nepal MUTM (Nagarkot) coordinates", listOf("Inside Nepal", "Always", "Never"), Store.int("mutmShow", 0)) { Store.setInt("mutmShow", it) }
     row(s, "Ignore GPS readings worse than", accs.map { "±$it m" }, accs.indexOf(Store.int("maxAcc", 20)).coerceAtLeast(0)) { Store.setInt("maxAcc", accs[it]) }
     val steps = listOf(2, 5, 10, 25)
     row(s, "Walk mode: a corner every", steps.map { "$it m" }, steps.indexOf(Store.int("autoStep", 5)).coerceAtLeast(0)) { Store.setInt("autoStep", steps[it]) }
