@@ -435,6 +435,7 @@ fun MainActivity.settingsPanel(): Unit = panel("Settings") { b ->
         "• Search: Nominatim / OpenStreetMap\n" +
         "• Ground height: OpenTopoData, Open-Elevation\n" +
         "• Routes: FOSSGIS OSRM demo servers\n" +
+        "• Google layers: Google Maps Platform Map Tiles API, with your own key\n" +
         "• Map engine: osmdroid (Apache 2.0)", 13f, C.SUB).lin(t = dp(4)))
     ac.addView(label("Yogi Map " + try { packageManager.getPackageInfo(packageName, 0).versionName } catch (_: Exception) { "" }, 13f, C.SUB).apply { gravity = Gravity.END }.lin(t = dp(6)))
     b.addView(ac)
