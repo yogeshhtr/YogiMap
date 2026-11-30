@@ -1,0 +1,7 @@
+HSPLcom/yogi/map/**->**(**)**
+Lcom/yogi/map/**;
+HSPLorg/osmdroid/views/**->**(**)**
+Lorg/osmdroid/views/**;
+HSPLorg/osmdroid/tileprovider/**->**(**)**
+Lorg/osmdroid/tileprovider/**;
+HSPLkotlin/**->**(**)**
