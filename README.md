@@ -1,34 +1,64 @@
 # Yogi Map 🗺
 
-A clean, open map for Android in the spirit of Apple Maps: a full-screen map, big round buttons and a rounded bottom sheet, with large, easy-to-read text. No Google account or API key needed, and no ads or tracking.
+A clean, open map and field-survey app for Android, in the spirit of Apple Maps and SW Maps. It has a full-screen map, big round buttons and a rounded panel that sits at the bottom on phones and at the side in landscape or on tablets. Text is large and easy to read. No ads, no tracking and no account needed.
 
 ## What it does
 
-- **Maps:** Standard (OpenStreetMap), Terrain with contour lines (OpenTopoMap), Cycle (CyclOSM), Humanitarian and Satellite (Sentinel-2 cloudless). You can turn on an overlay of hiking routes. A blue dot shows where you are and which way you face. There is a compass and north-up button, a scale bar and zoom buttons.
-- **Offline:** every map area you look at is kept on the phone (up to 200 MB to 2 GB, your choice), so it still shows without internet.
-- **GPS info (like SW Maps):** latitude and longitude in decimal and DMS, UTM, plus code, altitude (above sea level on Android 14+), accuracy, speed, heading, and satellites used/in view for each system (GPS, GLONASS, Galileo, BeiDou…).
-- **Any point:** tap or long-press the map to see that point's coordinates, address and ground height. You can then copy, share, save, route there or open it in another map app (Google Maps, Google Earth, Maps.me…).
-- **Places (survey notes):** save points with a name, note, colour and photo (camera or gallery). Sort by nearest, newest or A–Z, filter by colour and edit the coordinates.
-- **Tracks:** record routes with the screen off (Walk, Run, Hike, Cycle or Drive). Shows live distance, time, moving time, speed and climb. Each saved track has a height profile and can be shared or saved as GPX. If the phone kills the app, the track is recovered.
-- **Health:** daily distance from the step counter and from walks you record, a goal ring, a 7- or 30-day chart, streaks and a calorie estimate. You can set your goal, weight and step length.
-- **Tools:** measure distance and area (in m², ha, km², ropani and bigha), search places, go to coordinates, and get walk, cycle or car routes. Import and export GPX, KML and CSV.
+- **Maps (switch with 🗺):**
+  - *Open:* OpenStreetMap, OpenTopoMap (contours), CyclOSM, Humanitarian.
+  - *Imagery:* Sentinel-2 cloudless 2023 (whole world, 10 m), USGS aerial photos and topo maps (USA).
+  - *NASA:* Blue Marble, ASTER 30 m terrain relief, Earth at night (2012), Black Marble (2016).
+  - *With your own free key:* Google Roadmap, Satellite, Hybrid and Terrain (official Map Tiles API); Esri World Imagery (ArcGIS Location Platform); Tianditu 天地图 satellite, map and terrain with names.
+  - *Overlays on top of any map:* hiking routes, railways, NASA hill shading.
+- **Offline:** every map area you look at is kept on the phone (up to 200 MB to 2 GB).
+- **GPS info:** latitude and longitude in decimal and DMS, UTM, plus code, altitude (above sea level on Android 14+), accuracy, speed, heading, and satellites used/in view for each system.
+- **Compass:** a large dial with true or magnetic north, the local declination, a back bearing, mils, a sensor-accuracy and calibration hint, and a "hold reading" button. It can point to a target (any place, survey point or the map centre) and show the distance to it. The map can also turn with you: tap ➤ twice for heading-up.
+- **Survey (like SW Maps):**
+  - Collect **points, lines and areas** into your own layers, each with a colour. Every feature has a name or ID (P001, L001…), a code, notes and a photo.
+  - **GPS point averaging:** stand still for 5, 15, 30 or 60 s, or until you stop. Each reading is weighted by its accuracy and poor ones are dropped. It shows the accuracy of the average and the spread of the readings, and takes off a pole/antenna height.
+  - Line and area corners come from the **crosshair**, a tap on the map, a quick GPS average, or **walk mode** (a corner every few metres).
+  - Names are drawn on the map. Tap a feature to see its coordinates, length, area (m², ha, km², ropani, bigha) and height range.
+- **Export for GIS and CAD:**
+  - **Shapefile .zip** (points, lines and areas, with .prj and attributes) for QGIS and ArcGIS.
+  - **DXF** for AutoCAD and Civil 3D: one CAD layer per survey layer, 3D points and polylines in UTM metres with name labels.
+  - **GeoJSON** and **KML** for QGIS, the web and Google Earth.
+  - **CSV** with latitude/longitude and UTM easting/northing for every corner.
+  - Coordinates in **UTM** (one zone for the whole job) or **WGS84**. You can also include saved places and tracks.
+- **Accuracy:** distances use Vincenty's formula on the WGS84 ellipsoid. Areas are worked out in UTM and corrected for the UTM scale factor, so they match QGIS and AutoCAD. Go to coordinates accepts decimal degrees or UTM.
+- **Places:** saved points with a name, note, colour and photo; import and export GPX, KML and CSV.
+- **Tracks:** record routes with the screen off. Shows live distance, time, speed and climb, a height profile, and GPX share. A recording is recovered if the app is killed.
+- **Health:** daily distance from the step counter and walks, a goal ring, a 7- or 30-day chart, streaks and a calorie estimate.
+- **Tools:** measure distance and area, search places, walk, cycle and car routes (demo servers), and open the view in Google Maps or Google Earth.
 
-## Data sources and their rules
+## Map sources and their rules
 
 | What | Source | Note |
 |---|---|---|
-| Map data | © OpenStreetMap contributors (ODbL) | tiles cached, no bulk download |
-| Terrain | OpenTopoMap (CC-BY-SA) | |
+| Map data | © OpenStreetMap contributors (ODbL) | viewed tiles are cached, never bulk-downloaded |
+| Topographic | OpenTopoMap (CC-BY-SA) | |
 | Cycle, Humanitarian | CyclOSM, HOT · tiles by OpenStreetMap France | |
-| Satellite | Sentinel-2 cloudless – s2maps.eu by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2020), CC BY-NC-SA 4.0 | free, non-commercial use with credit; about 10 m detail |
-| Hiking routes | waymarkedtrails.org | |
-| Search | Nominatim | at most 1 request a second, only when you press Search |
-| Ground height | OpenTopoData, then Open-Elevation | on failure the app shows "not available" |
-| Routes | FOSSGIS OSRM demo servers (routing.openstreetmap.de) | demo servers: they can be slow or down |
+| Sentinel-2 | s2maps.eu by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2023), CC BY-NC-SA 4.0 | free for non-commercial use, with credit |
+| NASA | NASA EOSDIS GIBS | free, with credit |
+| USGS | The National Map | public domain (USA only) |
+| Hiking / railways | waymarkedtrails.org, OpenRailwayMap (CC-BY-SA) | |
+| Google | Google Maps Platform **Map Tiles API** | your own key; Google gives a free monthly amount (billing account needed) |
+| Esri | ArcGIS Location Platform basemaps | your own free key |
+| Tianditu 天地图 | National Platform for Common Geospatial Information Services, China | your own free key; CGCS2000 ≈ WGS84, no offset |
+| Search, height, routes | Nominatim, OpenTopoData / Open-Elevation, FOSSGIS OSRM demo servers | used gently (1 request a second) |
 
-**Google maps (Roadmap, Satellite, Hybrid, Terrain)** work through Google's official **Map Tiles API** with your own API key. Open Maps → Add Google key in the app; the key stays on your phone. Google gives a free monthly amount, but you need a Google Cloud account with billing turned on. The app shows Google's required copyright for the area on screen. Yogi Map does not use the unofficial Google tile links that some QGIS plugins use, because Google's terms forbid them. Google Earth (3D) is not available, so use **Open in other map app** for that.
+**Not included, on purpose:**
+- The unofficial Google tile links some QGIS plugins use, because Google's terms forbid them.
+- Baidu and Gaode (AMap) maps, because they use China's shifted coordinates (GCJ-02/BD-09), which put GPS points 100–700 m off. That's not acceptable for surveying.
 
-Permissions: location (only while the app is open or recording, with no background-location permission), notifications (for the recording notice) and physical activity (for steps).
+## Accuracy notes
+
+Phone GPS is usually ±2–5 m in open sky; heights are less accurate than positions. For the best results:
+- let the GPS settle outdoors for a minute;
+- average 30–60 s per point;
+- set the pole height;
+- keep "Ignore readings worse than" at 5–10 m.
+
+Heights are above sea level on Android 14+, and GPS ellipsoid heights on older phones.
 
 Steps are added up when Yogi Map is open or recording, so open it once a day to keep the health numbers right.
 

@@ -118,7 +118,7 @@ fun MainActivity.showPoint(lat: Double, lon: Double, title: String, saved: Pt? =
             }).lin(t = dp(6)))
         if (saved != null) a.addView(buttons("🗑 Delete" to {
             android.app.AlertDialog.Builder(this).setTitle("Delete \"${saved.name}\"?")
-                .setPositiveButton("Delete") { _, _ -> Db.deletePoint(saved); refreshPoints(); showTab(1) }
+                .setPositiveButton("Delete") { _, _ -> Db.deletePoint(saved); refreshPoints(); showTab(MainActivity.T_PLACES) }
                 .setNegativeButton("Cancel", null).show()
         }, textColor = C.RED).lin(t = dp(6)))
         b.addView(a)
@@ -238,41 +238,151 @@ fun MainActivity.routePanel(lat: Double, lon: Double, name: String) {
 fun MainActivity.layersPanel() {
     openSheet()
     panel("Maps", sub = true) { b ->
+        var group = ""
         Styles.all.forEachIndexed { i, s ->
+            if (s.group != group) {
+                group = s.group
+                b.addView(label(group.uppercase(java.util.Locale.US), 13f, C.SUB, true).lin(l = dp(18), t = dp(10), b = dp(4)))
+            }
             val sel = i == styleIndex()
-            val row = vbox().apply {
+            val need = s.needsKey
+            val row = hbox().apply {
                 background = ripple(if (sel) 0xFFE5F0FF.toInt() else C.CARD, 12f)
                 setPadding(dp(14), dp(10), dp(14), dp(10))
-                addView(label((if (sel) "✓ " else "") + s.title, 17f, if (sel) C.ACCENT else C.TEXT, true))
-                addView(label(s.about, 14f, C.SUB))
+                val v = vbox()
+                v.addView(label((if (sel) "✓ " else "") + s.title, 17f, if (sel) C.ACCENT else C.TEXT, true))
+                v.addView(label(s.about, 14f, C.SUB))
+                addView(v.lin(0, WRAP, 1f))
+                if (need != null) addView(label(if (Keys.has(need)) "🔑" else "🔒", 18f))
                 setOnClickListener { applyStyle(i); layersPanel() }
             }
             b.addView(row.lin(l = dp(12), r = dp(12), b = dp(6)))
         }
         val c = card()
-        c.addView(label("ON THE MAP", 13f, C.SUB, true))
+        c.addView(label("ON TOP OF THE MAP", 13f, C.SUB, true))
         fun toggle(t: String, on: Boolean, f: (Boolean) -> Unit) {
             val r = hbox()
             r.addView(label(t, 16f).lin(0, WRAP, 1f))
             r.addView(chip(if (on) "On" else "Off", on) { f(!on); layersPanel() })
             c.addView(r.lin(t = dp(6)))
         }
-        toggle("🥾 Hiking routes", Store.bool("trails", false)) { setTrails(it) }
+        for (o in Styles.overlays) toggle(o.title, overlayOn(o.id)) { setOverlay(o.id, it) }
+        toggle("📐 Survey features", Store.bool("showSurvey", true)) { Store.setBool("showSurvey", it); map.invalidate() }
+        toggle("🏷 Survey names", Store.bool("labels", true)) { Store.setBool("labels", it); map.invalidate() }
         toggle("⭐ My places", Store.bool("showPts", true)) { Store.setBool("showPts", it); refreshPoints() }
         toggle("🔄 Turn map with two fingers", Store.bool("rotate", true)) { Store.setBool("rotate", it); restartRotate(it) }
         b.addView(c)
-        val gc = card()
-        gc.addView(label("GOOGLE MAPS", 13f, C.SUB, true))
-        gc.addView(label(if (Google.hasKey()) "Your Google API key is set. Pick a Google map above."
-            else "Google maps (roadmap, satellite, hybrid, terrain) work with your own free Google API key, through Google's official Map Tiles API.", 14f, C.SUB).lin(t = dp(4)))
-        gc.addView(buttons((if (Google.hasKey()) "Change Google key" else "Add Google key") to { googleKeyDialog(-1) }).lin(t = dp(8)))
-        b.addView(gc)
+        val kc = card()
+        kc.addView(label("YOUR OWN KEYS", 13f, C.SUB, true))
+        kc.addView(label("Google, Esri and Tianditu maps are shown through their official services with your own free key. Keys stay on this phone.", 14f, C.SUB).lin(t = dp(4)))
+        for (pv in Keys.providers) kc.addView(buttons((if (Keys.has(pv)) "🔑 " else "＋ ") + Keys.title(pv) to { keyDialog(pv, -1) }).lin(t = dp(6)))
+        kc.addView(label("Not included: Baidu and Gaode (AMap) maps. They use a Chinese shifted coordinate system (GCJ-02/BD-09) that puts GPS points 100–700 m off, so survey work would be wrong. Tianditu has no shift.", 12f, C.SUB).lin(t = dp(8)))
+        b.addView(kc)
     }
 }
 
 fun MainActivity.restartRotate(on: Boolean) {
     for (o in map.overlays) if (o is org.osmdroid.views.overlay.gestures.RotationGestureOverlay) o.isEnabled = on
     if (!on) { map.mapOrientation = 0f; map.invalidate() }
+}
+
+/** Asks for the person's own API key for Google, Esri or Tianditu (kept only on this phone). */
+fun MainActivity.keyDialog(provider: String, styleAfter: Int) {
+    val col = vbox().apply { setPadding(dp(20), dp(8), dp(20), dp(8)) }
+    col.addView(label(Keys.howTo(provider) + "\n\nThe key stays only on this phone.", 14f, C.SUB))
+    val f = field("API key", Keys.get(provider))
+    col.addView(f.lin(t = dp(10)))
+    col.addView(button("Open sign-up page", C.CARD2, C.ACCENT) {
+        try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Keys.signupUrl(provider)))) } catch (_: Exception) {}
+    }.lin(t = dp(8)))
+    android.app.AlertDialog.Builder(this).setTitle(Keys.title(provider))
+        .setView(android.widget.ScrollView(this).apply { addView(col) })
+        .setPositiveButton("Save") { _, _ ->
+            Keys.set(provider, f.text.toString())
+            if (provider == "google") Google.forget()
+            val cur = Styles.all[styleIndex()]
+            if (!Keys.has(provider)) { toast("Key removed"); if (cur.needsKey == provider) applyStyle(0) }
+            else {
+                val target = if (styleAfter >= 0) styleAfter else Styles.all.indexOfFirst { it.needsKey == provider }
+                if (target >= 0) applyStyle(target)
+            }
+            if (back != null) layersPanel()
+        }
+        .setNegativeButton("Cancel", null).show()
+}
+
+// ---------------------------------------------------------------- compass
+fun MainActivity.compassPanel(): Unit = panel("Compass") { b ->
+    if (!hasCompass()) {
+        b.addView(label("This phone has no compass sensor. The heading is shown from GPS while you move.", 16f, C.SUB).lin(l = dp(18), r = dp(18), t = dp(8)))
+    }
+    val c = card()
+    val dial = CompassView(this)
+    c.addView(dial, LinearLayout.LayoutParams(MATCH, dp(280)))
+    val big = label("–", 40f, C.TEXT, true).apply { gravity = Gravity.CENTER }
+    c.addView(big)
+    val small = label("", 15f, C.SUB).apply { gravity = Gravity.CENTER }
+    c.addView(small)
+    b.addView(c)
+    var hold = false
+    var magnetic = Store.bool("magnetic", false)
+    val k = card()
+    val (r1, vBack) = kv("Back bearing", "–")
+    val (r2, vDecl) = kv("Magnetic declination", "–")
+    val (r3, vAcc) = kv("Sensor accuracy", "–")
+    val (r4, vTarget) = kv("Target", "none")
+    for (r in listOf(r1, r2, r3, r4)) k.addView(r)
+    val modeRow = hbox()
+    fun drawMode() {
+        modeRow.removeAllViews()
+        modeRow.addView(chip("True north", !magnetic) { magnetic = false; Store.setBool("magnetic", false); drawMode() })
+        modeRow.addView(chip("Magnetic north", magnetic) { magnetic = true; Store.setBool("magnetic", true); drawMode() })
+    }
+    drawMode()
+    k.addView(modeRow.lin(t = dp(6)))
+    val holdBtn = button("✋ Hold reading", C.CARD2, C.ACCENT) {}
+    holdBtn.setOnClickListener { hold = !hold; holdBtn.text = if (hold) "▶ Release" else "✋ Hold reading" }
+    k.addView(buttons("🎯 Choose target" to { chooseTarget() }, "✕ No target" to { compassTarget = null }).lin(t = dp(6)))
+    k.addView(holdBtn.lin(t = dp(6)))
+    k.addView(label("Hold the phone flat, away from metal, cars and power lines. If the accuracy is low, move the phone in a figure 8 a few times. To take a bearing, point the top of the phone at the object.", 13f, C.SUB).lin(t = dp(8)))
+    b.addView(k)
+    compassLive = {
+        if (!hold) {
+            var hd = if (magnetic) magHeading else heading
+            val l = loc
+            if (hd.isNaN() && l != null && l.hasBearing() && l.speed > 0.7f) hd = l.bearing
+            dial.heading = if (hd.isNaN()) Float.NaN else hd
+            val t = compassTarget
+            if (t != null && l != null) {
+                var tb = Geo.bearing(l.latitude, l.longitude, t.second, t.third).toFloat()
+                if (magnetic) tb -= declination
+                dial.target = ((tb % 360) + 360) % 360
+                vTarget.text = t.first + " · " + distText(Geo.distance(l.latitude, l.longitude, t.second, t.third)) +
+                    String.format(java.util.Locale.US, " at %.0f°", dial.target)
+            } else { dial.target = Float.NaN; vTarget.text = if (t != null) t.first + " (waiting for GPS)" else "none" }
+            if (!hd.isNaN()) {
+                big.text = String.format(java.util.Locale.US, "%.0f° %s", hd, Geo.compass(hd.toDouble()))
+                small.text = (if (magnetic) "magnetic north" else "true north") + String.format(java.util.Locale.US, " · %.0f mils", hd * 6400 / 360.0)
+                vBack.text = String.format(java.util.Locale.US, "%.0f°", (hd + 180) % 360)
+            }
+            vDecl.text = String.format(java.util.Locale.US, "%.1f° %s", Math.abs(declination), if (declination >= 0) "E" else "W")
+            vAcc.text = when (headingAcc) { 3 -> "High ✓"; 2 -> "Medium"; 1 -> "Low — move in a figure 8"; 0 -> "Unreliable — move in a figure 8"; else -> "–" }
+            dial.invalidate()
+        }
+    }
+    compassLive?.invoke()
+    onLeave = { compassLive = null }
+}
+
+fun MainActivity.chooseTarget() {
+    val names = ArrayList<String>(); val tgts = ArrayList<Triple<String, Double, Double>>()
+    for (p in Db.points) { names.add("⭐ " + p.name); tgts.add(Triple(p.name, p.lat, p.lon)) }
+    for (f in Survey.features) if (f.type == 0) { names.add("📍 " + f.name); tgts.add(Triple(f.name, f.pts[0].lat, f.pts[0].lon)) }
+    val c = map.mapCenter
+    names.add(0, "✛ Centre of the map"); tgts.add(0, Triple("Map centre", c.latitude, c.longitude))
+    android.app.AlertDialog.Builder(this).setTitle("Point the compass at")
+        .setItems(names.toTypedArray()) { _, w -> compassTarget = tgts[w] }
+        .setNegativeButton("Cancel", null).show()
 }
 
 // ---------------------------------------------------------------- tools
@@ -289,13 +399,15 @@ fun MainActivity.toolsPanel(): Unit = panel("Tools") { b ->
         }
         b.addView(row.lin(l = dp(12), r = dp(12), b = dp(6)))
     }
+    tool("📐", "Survey", "Points, lines, areas for GIS and AutoCAD") { showTab(MainActivity.T_SURVEY) }
     tool("📏", "Measure distance and area", "Tap points on the map: length, area, ropani") { measurePanel() }
+    tool("🧭", "Compass", "Bearing, back bearing, target, mils") { showTab(MainActivity.T_COMPASS) }
     tool("🔍", "Search places", "Find a town, shop, temple, address") { searchPanel("") }
-    tool("🎯", "Go to coordinates", "Type latitude and longitude") { gotoPanel() }
-    tool("🧭", "Route", "Long-press a place, then tap Route") { toast("Long-press the place you want to go to, then tap 🧭 Route") }
-    tool("🗺", "Map styles", "Standard, terrain, cycle, satellite…") { layersPanel() }
+    tool("🎯", "Go to coordinates", "Decimal degrees or UTM") { gotoPanel() }
+    tool("🚗", "Route", "Long-press a place, then tap Route") { toast("Long-press the place you want to go to, then tap 🧭 Route") }
+    tool("🗺", "Map styles", "OSM, topo, satellite, NASA, Google, Esri, Tianditu") { layersPanel() }
     tool("📥", "Import GPX / KML / CSV", "Places and tracks from other apps") { importFile() }
-    tool("📤", "Export everything", "All places and tracks as GPX or KML") { exportAll() }
+    tool("📤", "Export for GIS / AutoCAD", "Shapefile, DXF, GeoJSON, KML, CSV") { exportDialog() }
     tool("🌍", "Open this view in another app", "Google Maps, Google Earth, Maps.me…") {
         val c = map.mapCenter
         try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Geo.geoUri(c.latitude, c.longitude) + "&z=" + map.zoomLevelDouble.toInt()))) }
@@ -331,6 +443,26 @@ fun MainActivity.gotoPanel(): Unit = panel("Go to coordinates", sub = true) { b 
     }.lin(t = dp(10)))
     c.addView(label("South latitudes and west longitudes are negative.", 13f, C.SUB).lin(t = dp(6)))
     b.addView(c)
+    val u = card()
+    u.addView(label("UTM (WGS84)", 15f, C.SUB, true))
+    val here = loc
+    val zf = field("Zone, e.g. 45N", if (here != null) "${Geo.utmZone(here.latitude, here.longitude)}${if (here.latitude < 0) "S" else "N"}" else "45N")
+    val ef = field("Easting (m), e.g. 334567.12")
+    val nf = field("Northing (m), e.g. 3065432.45")
+    ef.inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+    nf.inputType = ef.inputType
+    u.addView(zf.lin(t = dp(6))); u.addView(ef.lin(t = dp(8))); u.addView(nf.lin(t = dp(8)))
+    u.addView(button("Go to UTM point") {
+        val zs = zf.text.toString().trim().uppercase(Locale.US)
+        val zone = zs.takeWhile { it.isDigit() }.toIntOrNull()
+        val south = zs.endsWith("S")
+        val e = ef.text.toString().trim().replace(',', '.').toDoubleOrNull()
+        val n = nf.text.toString().trim().replace(',', '.').toDoubleOrNull()
+        if (zone == null || zone !in 1..60 || e == null || n == null || e !in 100000.0..900000.0 || n !in 0.0..10000000.0) toast("Please check zone, easting and northing")
+        else { val ll = Geo.utmToLatLon(zone, south, e, n); goTo(ll[0], ll[1], 17.0); showPoint(ll[0], ll[1], "UTM point") }
+    }.lin(t = dp(10)))
+    u.addView(label("Zone letter: N for the northern half of the world, S for the southern. Nepal is 44N–45N, India 42N–47N.", 13f, C.SUB).lin(t = dp(6)))
+    b.addView(u)
 }
 
 fun MainActivity.measurePanel() {
@@ -386,83 +518,66 @@ fun MainActivity.measurePanel() {
 
 // ---------------------------------------------------------------- settings
 fun MainActivity.settingsPanel(): Unit = panel("Settings") { b ->
-    val c = card()
-    fun row(t: String, opts: List<String>, sel: Int, f: (Int) -> Unit) {
+    fun section(title: String): LinearLayout { val c = card(); c.addView(label(title, 13f, C.SUB, true)); b.addView(c); return c }
+    fun row(c: LinearLayout, t: String, opts: List<String>, sel: Int, f: (Int) -> Unit) {
         c.addView(label(t, 15f, C.SUB).lin(t = dp(8)))
         val r = hbox()
         opts.forEachIndexed { i, o -> r.addView(chip(o, i == sel) { f(i); settingsPanel() }) }
         c.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(r) })
     }
-    row("Text size", listOf("Normal", "Large", "Extra large"), Store.int("text", 1)) { Store.setInt("text", it); showTab(5) }
-    row("Keep screen on while recording", listOf("No", "Yes"), if (Store.bool("screenOn", false)) 1 else 0) { Store.setBool("screenOn", it == 1) }
-    val sizes = listOf(200, 500, 1000, 2000)
-    row("Offline map storage (areas you have viewed)", sizes.map { if (it < 1000) "$it MB" else "${it / 1000} GB" },
-        sizes.indexOf(Store.int("cacheMb", 500)).coerceAtLeast(0)) { Store.setInt("cacheMb", sizes[it]); toast("Used next time Yogi Map starts") }
-    b.addView(c)
+    val g = section("GENERAL")
+    row(g, "Text size", listOf("Normal", "Large", "Extra large"), Store.int("text", 1)) { Store.setInt("text", it) }
+    row(g, "Keep screen on while recording", listOf("No", "Yes"), if (Store.bool("screenOn", false)) 1 else 0) { Store.setBool("screenOn", it == 1) }
 
-    val oc = card()
-    oc.addView(label("OFFLINE MAPS", 13f, C.SUB, true))
+    val s = section("SURVEY ACCURACY")
+    val accs = listOf(5, 10, 20, 50)
+    row(s, "Ignore GPS readings worse than", accs.map { "±$it m" }, accs.indexOf(Store.int("maxAcc", 20)).coerceAtLeast(0)) { Store.setInt("maxAcc", accs[it]) }
+    val steps = listOf(2, 5, 10, 25)
+    row(s, "Walk mode: a corner every", steps.map { "$it m" }, steps.indexOf(Store.int("autoStep", 5)).coerceAtLeast(0)) { Store.setInt("autoStep", steps[it]) }
+    val th = listOf(5, 10, 25, 50)
+    row(s, "Text height in DXF", th.map { String.format(java.util.Locale.US, "%.1f m", it / 10.0) }, th.indexOf(Store.int("dxfText", 10)).coerceAtLeast(0)) { Store.setInt("dxfText", th[it]) }
+    s.addView(buttons(String.format(java.util.Locale.US, "Pole height: %.2f m", Survey.pole) to { poleDialog() }).lin(t = dp(8)))
+    s.addView(label("For best results: let the GPS settle for a minute outdoors, average 30–60 s per point, and keep the phone still. Phone GPS is usually ±2–5 m; heights are less accurate than positions.", 13f, C.SUB).lin(t = dp(8)))
+
+    val o = section("OFFLINE MAPS")
+    val sizes = listOf(200, 500, 1000, 2000)
+    row(o, "Storage for map areas you have viewed", sizes.map { if (it < 1000) "$it MB" else "${it / 1000} GB" },
+        sizes.indexOf(Store.int("cacheMb", 500)).coerceAtLeast(0)) { Store.setInt("cacheMb", sizes[it]); toast("Used next time Yogi Map starts") }
     val used = label("Measuring…", 15f)
-    oc.addView(used.lin(t = dp(4)))
-    oc.addView(label("Every map area you look at is kept on the phone, so it still shows without internet. To prepare for a trip, look over the area at the zoom levels you need while on Wi-Fi.", 14f, C.SUB).lin(t = dp(4)))
-    oc.addView(buttons("Clear saved map pictures" to {
-        android.app.AlertDialog.Builder(this).setTitle("Clear saved map pictures?").setMessage("Your places and tracks are not touched.")
+    o.addView(used.lin(t = dp(6)))
+    o.addView(label("Every map area you look at is kept on the phone, so it shows without internet. Before a field trip, look over the area at the zoom levels you need while on Wi-Fi.", 14f, C.SUB).lin(t = dp(4)))
+    o.addView(buttons("Clear saved map pictures" to {
+        android.app.AlertDialog.Builder(this).setTitle("Clear saved map pictures?").setMessage("Your places, survey and tracks are not touched.")
             .setPositiveButton("Clear") { _, _ ->
                 try { org.osmdroid.tileprovider.modules.SqlTileWriter().purgeCache() } catch (_: Exception) {}
                 toast("Cleared"); settingsPanel()
             }.setNegativeButton("Cancel", null).show()
     }).lin(t = dp(8)))
-    b.addView(oc)
     bg {
         val n = File(filesDir, "osmdroid").walkTopDown().filter { it.isFile }.sumOf { it.length() }
         ui { used.text = "Saved map pictures: " + size(n) }
     }
 
-    val dc = card()
-    dc.addView(label("YOUR DATA", 13f, C.SUB, true))
-    dc.addView(label("${Db.points.size} places · ${Db.tracks.size} tracks. Everything stays on this phone.", 15f).lin(t = dp(4)))
-    dc.addView(buttons("📤 Export" to { exportAll() }, "📥 Import" to { importFile() }).lin(t = dp(8)))
-    b.addView(dc)
+    val k = section("MAP KEYS")
+    for (pv in Keys.providers) k.addView(buttons((if (Keys.has(pv)) "🔑 " else "＋ ") + Keys.title(pv) to { keyDialog(pv, -1) }).lin(t = dp(6)))
 
-    val ac = card()
-    ac.addView(label("MAP DATA AND THANKS", 13f, C.SUB, true))
-    ac.addView(label(
+    val d = section("YOUR DATA")
+    d.addView(label("${Survey.features.size} survey features · ${Db.points.size} places · ${Db.tracks.size} tracks. Everything stays on this phone.", 15f).lin(t = dp(4)))
+    d.addView(buttons("📤 GIS / CAD" to { exportDialog() }, "📤 GPX" to { exportAll() }, "📥 Import" to { importFile() }).lin(t = dp(8)))
+
+    val a = section("MAP DATA AND THANKS")
+    a.addView(label(
         "• Map data © OpenStreetMap contributors (ODbL)\n" +
-        "• Terrain: OpenTopoMap (CC-BY-SA), SRTM\n" +
+        "• Topographic: OpenTopoMap (CC-BY-SA), SRTM\n" +
         "• Cycle: CyclOSM, Humanitarian: HOT — tiles by OpenStreetMap France\n" +
-        "• Satellite: Sentinel-2 cloudless – s2maps.eu by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2020)\n" +
-        "• Hiking routes: waymarkedtrails.org\n" +
+        "• Satellite: Sentinel-2 cloudless – s2maps.eu by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2023)\n" +
+        "• NASA: imagery from NASA EOSDIS GIBS (Blue Marble, ASTER GDEM, VIIRS)\n" +
+        "• USGS: The National Map (public domain)\n" +
+        "• Hiking: waymarkedtrails.org · Railways: OpenRailwayMap\n" +
         "• Search: Nominatim / OpenStreetMap\n" +
         "• Ground height: OpenTopoData, Open-Elevation\n" +
         "• Routes: FOSSGIS OSRM demo servers\n" +
-        "• Google layers: Google Maps Platform Map Tiles API, with your own key\n" +
+        "• With your own key: Google Map Tiles API, Esri ArcGIS Location Platform, Tianditu\n" +
         "• Map engine: osmdroid (Apache 2.0)", 13f, C.SUB).lin(t = dp(4)))
-    ac.addView(label("Yogi Map " + try { packageManager.getPackageInfo(packageName, 0).versionName } catch (_: Exception) { "" }, 13f, C.SUB).apply { gravity = Gravity.END }.lin(t = dp(6)))
-    b.addView(ac)
-}
-
-/** Asks for the person's own Google Maps Platform API key (kept only on this phone). */
-fun MainActivity.googleKeyDialog(styleAfter: Int) {
-    val col = vbox().apply { setPadding(dp(20), dp(8), dp(20), dp(8)) }
-    col.addView(label("Google only allows its maps in apps through its official API, with a key. It is free for normal personal use (Google gives a monthly free amount; you need a Google Cloud account with billing turned on).\n\n" +
-        "1. Open console.cloud.google.com and make a project\n" +
-        "2. Turn on \"Map Tiles API\"\n" +
-        "3. Credentials → Create API key (you can limit it to Map Tiles API)\n" +
-        "4. Paste the key here\n\n" +
-        "The key stays only on this phone.", 14f, C.SUB))
-    val f = field("Google API key (AIza…)", Google.key())
-    col.addView(f.lin(t = dp(10)))
-    col.addView(button("Open Google Cloud console", C.CARD2, C.ACCENT) {
-        try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://console.cloud.google.com/apis/library/tile.googleapis.com"))) } catch (_: Exception) {}
-    }.lin(t = dp(8)))
-    android.app.AlertDialog.Builder(this).setTitle("Google maps key")
-        .setView(android.widget.ScrollView(this).apply { addView(col) })
-        .setPositiveButton("Save") { _, _ ->
-            Store.setStr("gkey", f.text.toString().trim())
-            Google.forget()
-            if (!Google.hasKey()) { toast("Key removed"); if (Styles.all[styleIndex()].source.google != null) applyStyle(0) }
-            else applyStyle(if (styleAfter >= 0) styleAfter else Styles.all.indexOfFirst { it.source.google == "hybrid" })
-            if (back != null) layersPanel()
-        }
-        .setNegativeButton("Cancel", null).show()
+    a.addView(label("Yogi Map " + try { packageManager.getPackageInfo(packageName, 0).versionName } catch (_: Exception) { "" }, 13f, C.SUB).apply { gravity = Gravity.END }.lin(t = dp(6)))
 }

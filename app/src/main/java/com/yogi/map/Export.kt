@@ -1,0 +1,332 @@
+package com.yogi.map
+
+import android.app.AlertDialog
+import android.widget.HorizontalScrollView
+import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+/** A feature ready for export, from the survey, places or tracks. */
+class XF(val name: String, val code: String, val layer: String, val desc: String, val type: Int,
+         val pts: List<SPt>, val time: Long)
+
+/** Coordinate system for exports: WGS84 lat/lon, or one UTM zone (metres) for the whole job. */
+class Crs(val zone: Int, val south: Boolean) {
+    val utm get() = zone > 0
+    fun xy(p: SPt): DoubleArray = if (utm) Geo.utmXY(p.lat, p.lon, zone, south) else doubleArrayOf(p.lon, p.lat)
+    val label: String get() = if (utm) "WGS 84 / UTM zone $zone${if (south) "S" else "N"} (EPSG:${(if (south) 32700 else 32600) + zone})" else "WGS 84 (EPSG:4326)"
+    fun prj(): String = if (!utm)
+        "GEOGCS[\"GCS_WGS_1984\",DATUM[\"D_WGS_1984\",SPHEROID[\"WGS_1984\",6378137.0,298.257223563]],PRIMEM[\"Greenwich\",0.0],UNIT[\"Degree\",0.0174532925199433]]"
+    else "PROJCS[\"WGS_1984_UTM_Zone_$zone${if (south) "S" else "N"}\",GEOGCS[\"GCS_WGS_1984\",DATUM[\"D_WGS_1984\",SPHEROID[\"WGS_1984\",6378137.0,298.257223563]]," +
+        "PRIMEM[\"Greenwich\",0.0],UNIT[\"Degree\",0.0174532925199433]],PROJECTION[\"Transverse_Mercator\"],PARAMETER[\"False_Easting\",500000.0]," +
+        "PARAMETER[\"False_Northing\",${if (south) "10000000.0" else "0.0"}],PARAMETER[\"Central_Meridian\",${(zone - 1) * 6 - 180 + 3}.0]," +
+        "PARAMETER[\"Scale_Factor\",0.9996],PARAMETER[\"Latitude_Of_Origin\",0.0],UNIT[\"Meter\",1.0]]"
+}
+
+object Export {
+    private val iso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
+    private fun t(ms: Long) = if (ms <= 0) "" else synchronized(iso) { iso.format(Date(ms)) }
+    private fun f6(v: Double) = String.format(Locale.US, "%.7f", v)
+    private fun f3(v: Double) = String.format(Locale.US, "%.3f", v)
+    private fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+    private fun jstr(s: String) = org.json.JSONObject.quote(s)
+
+    fun collect(survey: Boolean, places: Boolean, tracks: Boolean): List<XF> {
+        val out = ArrayList<XF>()
+        if (survey) for (f in Survey.features) out.add(XF(f.name, f.code, f.layer, f.desc, f.type, f.pts, f.time))
+        if (places) for (p in Db.points) out.add(XF(p.name, Cat.name(p.cat), "Places", p.note, 0, listOf(SPt(p.lat, p.lon, p.alt, Double.NaN, 0)), p.time))
+        if (tracks) for (tr in Db.tracks) {
+            val pts = Db.trackPoints(tr.id).map { SPt(it.lat, it.lon, it.alt, Double.NaN, 1) }
+            if (pts.size > 1) out.add(XF(tr.name, Kind.names[tr.kind.coerceIn(0, Kind.names.size - 1)].substringAfter(' '), "Tracks", "", 1, pts, tr.start))
+        }
+        return out
+    }
+
+    /** The UTM zone that fits most of the data. */
+    fun bestCrs(list: List<XF>): Crs {
+        val all = list.flatMap { it.pts }
+        if (all.isEmpty()) return Crs(45, false)
+        val lat = all.sumOf { it.lat } / all.size; val lon = all.sumOf { it.lon } / all.size
+        return Crs(Geo.utmZone(lat, lon), lat < 0)
+    }
+
+    private fun len(f: XF) = Geo.pathLength(f.pts.map { doubleArrayOf(it.lat, it.lon) }.let { if (f.type == 2 && it.size > 2) it + listOf(it[0]) else it })
+    private fun area(f: XF) = if (f.type == 2) Geo.area(f.pts.map { doubleArrayOf(it.lat, it.lon) }) else 0.0
+
+    // ---------------------------------------------------------------- GeoJSON (always WGS84, RFC 7946)
+    fun geojson(list: List<XF>): String {
+        val sb = StringBuilder("{\"type\":\"FeatureCollection\",\"features\":[\n")
+        list.forEachIndexed { i, f ->
+            if (i > 0) sb.append(",\n")
+            fun c(p: SPt) = "[" + f6(p.lon) + "," + f6(p.lat) + (if (!p.alt.isNaN()) "," + f3(p.alt) else "") + "]"
+            val geom = when {
+                f.type == 0 || f.pts.size == 1 -> "{\"type\":\"Point\",\"coordinates\":" + c(f.pts[0]) + "}"
+                f.type == 1 -> "{\"type\":\"LineString\",\"coordinates\":[" + f.pts.joinToString(",") { c(it) } + "]}"
+                else -> "{\"type\":\"Polygon\",\"coordinates\":[[" + (f.pts + f.pts[0]).joinToString(",") { c(it) } + "]]}"
+            }
+            sb.append("{\"type\":\"Feature\",\"geometry\":").append(geom).append(",\"properties\":{")
+            sb.append("\"name\":").append(jstr(f.name)).append(",\"code\":").append(jstr(f.code))
+                .append(",\"layer\":").append(jstr(f.layer)).append(",\"desc\":").append(jstr(f.desc))
+                .append(",\"time\":").append(jstr(t(f.time)))
+            if (f.type == 0) {
+                val p = f.pts[0]
+                if (!p.acc.isNaN()) sb.append(",\"acc_m\":").append(f3(p.acc))
+                sb.append(",\"samples\":").append(p.n)
+                if (!p.alt.isNaN()) sb.append(",\"elev_m\":").append(f3(p.alt))
+            } else sb.append(",\"length_m\":").append(f3(len(f)))
+            if (f.type == 2) sb.append(",\"area_m2\":").append(f3(area(f)))
+            sb.append("}}")
+        }
+        sb.append("\n]}\n")
+        return sb.toString()
+    }
+
+    // ---------------------------------------------------------------- KML (WGS84)
+    fun kml(list: List<XF>): String {
+        val sb = StringBuilder("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<kml xmlns=\"http://www.opengis.net/kml/2.2\"><Document><name>Yogi Map survey</name>\n")
+        for ((layer, fs) in list.groupBy { it.layer }) {
+            sb.append("<Folder><name>").append(esc(layer)).append("</name>\n")
+            for (f in fs) {
+                sb.append("<Placemark><name>").append(esc(f.name)).append("</name>")
+                sb.append("<description>").append(esc(listOf(f.code, f.desc).filter { it.isNotBlank() }.joinToString(" · "))).append("</description>")
+                sb.append("<ExtendedData><Data name=\"code\"><value>").append(esc(f.code)).append("</value></Data></ExtendedData>")
+                fun c(p: SPt) = f6(p.lon) + "," + f6(p.lat) + "," + (if (p.alt.isNaN()) "0" else f3(p.alt))
+                when {
+                    f.type == 0 || f.pts.size == 1 -> sb.append("<Point><coordinates>").append(c(f.pts[0])).append("</coordinates></Point>")
+                    f.type == 1 -> sb.append("<LineString><tessellate>1</tessellate><coordinates>").append(f.pts.joinToString(" ") { c(it) }).append("</coordinates></LineString>")
+                    else -> sb.append("<Polygon><outerBoundaryIs><LinearRing><coordinates>").append((f.pts + f.pts[0]).joinToString(" ") { c(it) })
+                        .append("</coordinates></LinearRing></outerBoundaryIs></Polygon>")
+                }
+                sb.append("</Placemark>\n")
+            }
+            sb.append("</Folder>\n")
+        }
+        sb.append("</Document></kml>\n")
+        return sb.toString()
+    }
+
+    // ---------------------------------------------------------------- CSV (every vertex, with UTM)
+    private fun q(s: String) = if (s.contains(',') || s.contains('"') || s.contains('\n')) "\"" + s.replace("\"", "\"\"") + "\"" else s
+
+    fun csv(list: List<XF>, crs: Crs): String {
+        val sb = StringBuilder("name,code,layer,type,vertex,latitude,longitude,easting,northing,utm_zone,elev_m,acc_m,samples,length_m,area_m2,description,time\n")
+        for (f in list) {
+            val l = if (f.type > 0) f3(len(f)) else ""
+            val a = if (f.type == 2) f3(area(f)) else ""
+            f.pts.forEachIndexed { i, p ->
+                val xy = Geo.utmXY(p.lat, p.lon, if (crs.utm) crs.zone else Geo.utmZone(p.lat, p.lon), if (crs.utm) crs.south else p.lat < 0)
+                val zone = if (crs.utm) crs.zone else Geo.utmZone(p.lat, p.lon)
+                sb.append(q(f.name)).append(',').append(q(f.code)).append(',').append(q(f.layer)).append(',').append(Survey.types[f.type]).append(',')
+                    .append(i + 1).append(',').append(f6(p.lat)).append(',').append(f6(p.lon)).append(',').append(f3(xy[0])).append(',').append(f3(xy[1])).append(',')
+                    .append(zone).append(if (p.lat < 0) "S" else "N").append(',')
+                    .append(if (p.alt.isNaN()) "" else f3(p.alt)).append(',').append(if (p.acc.isNaN()) "" else f3(p.acc)).append(',').append(p.n).append(',')
+                    .append(if (i == 0) l else "").append(',').append(if (i == 0) a else "").append(',').append(q(f.desc)).append(',').append(t(f.time)).append('\n')
+            }
+        }
+        return sb.toString()
+    }
+
+    // ---------------------------------------------------------------- DXF (AutoCAD R12, one CAD layer per survey layer)
+    private fun cadLayer(s: String) = s.uppercase(Locale.US).replace(Regex("[^A-Z0-9_-]"), "_").ifBlank { "0" }.take(31)
+
+    fun dxf(list: List<XF>, crs: Crs, textH: Double): String {
+        val sb = StringBuilder()
+        fun g(code: Int, v: Any) { sb.append(code).append('\n').append(v).append('\n') }
+        fun num(v: Double) = String.format(Locale.US, "%.4f", v)
+        val layers = list.map { cadLayer(it.layer) }.distinct()
+        g(0, "SECTION"); g(2, "HEADER"); g(9, "\$ACADVER"); g(1, "AC1009"); g(0, "ENDSEC")
+        g(0, "SECTION"); g(2, "TABLES"); g(0, "TABLE"); g(2, "LAYER"); g(70, layers.size * 2 + 1)
+        val colors = intArrayOf(1, 5, 3, 2, 6, 4, 30, 8)
+        layers.forEachIndexed { i, l ->
+            for (name in listOf(l, l + "_TEXT")) { g(0, "LAYER"); g(2, name); g(70, 0); g(62, if (name.endsWith("_TEXT")) 7 else colors[i % colors.size]); g(6, "CONTINUOUS") }
+        }
+        g(0, "ENDTAB"); g(0, "ENDSEC")
+        g(0, "SECTION"); g(2, "ENTITIES")
+        for (f in list) {
+            val l = cadLayer(f.layer)
+            val xy = f.pts.map { crs.xy(it) }
+            fun z(p: SPt) = if (p.alt.isNaN()) 0.0 else p.alt
+            if (f.type == 0 || f.pts.size == 1) {
+                g(0, "POINT"); g(8, l); g(10, num(xy[0][0])); g(20, num(xy[0][1])); g(30, num(z(f.pts[0])))
+            } else {
+                g(0, "POLYLINE"); g(8, l); g(66, 1); g(10, "0.0"); g(20, "0.0"); g(30, "0.0"); g(70, 8 or (if (f.type == 2) 1 else 0))
+                f.pts.forEachIndexed { i, p -> g(0, "VERTEX"); g(8, l); g(10, num(xy[i][0])); g(20, num(xy[i][1])); g(30, num(z(p))); g(70, 32) }
+                g(0, "SEQEND"); g(8, l)
+            }
+            if (f.name.isNotBlank()) {
+                val cx = xy.sumOf { it[0] } / xy.size; val cy = xy.sumOf { it[1] } / xy.size
+                val off = if (crs.utm) textH * 0.6 else textH * 0.6 / 111000
+                val h = if (crs.utm) textH else textH / 111000
+                g(0, "TEXT"); g(8, l + "_TEXT"); g(10, num(cx + off)); g(20, num(cy + off)); g(30, "0.0"); g(40, num(h))
+                g(1, (f.name + if (f.code.isNotBlank()) " " + f.code else "").replace('\n', ' '))
+            }
+        }
+        g(0, "ENDSEC"); g(0, "EOF")
+        return sb.toString()
+    }
+
+    // ---------------------------------------------------------------- ESRI Shapefile (zip: one set per geometry type)
+    private class Shp(val type: Int) {
+        val recs = ArrayList<ByteArray>()
+        var xmin = Double.MAX_VALUE; var ymin = Double.MAX_VALUE; var xmax = -Double.MAX_VALUE; var ymax = -Double.MAX_VALUE
+        fun grow(x: Double, y: Double) { if (x < xmin) xmin = x; if (y < ymin) ymin = y; if (x > xmax) xmax = x; if (y > ymax) ymax = y }
+    }
+
+    private fun le(n: Int) = ByteBuffer.allocate(n).order(ByteOrder.LITTLE_ENDIAN)
+
+    private fun shapeBytes(type: Int, xy: List<DoubleArray>): ByteArray {
+        if (type == 1) return le(20).putInt(1).putDouble(xy[0][0]).putDouble(xy[0][1]).array()
+        val b = le(4 + 32 + 4 + 4 + 4 + 16 * xy.size)
+        b.putInt(type)
+        b.putDouble(xy.minOf { it[0] }).putDouble(xy.minOf { it[1] }).putDouble(xy.maxOf { it[0] }).putDouble(xy.maxOf { it[1] })
+        b.putInt(1).putInt(xy.size).putInt(0)
+        for (p in xy) b.putDouble(p[0]).putDouble(p[1])
+        return b.array()
+    }
+
+    private fun header(s: Shp, fileWords: Int): ByteArray {
+        val b = ByteBuffer.allocate(100)
+        b.order(ByteOrder.BIG_ENDIAN).putInt(0, 9994).putInt(24, fileWords)
+        b.order(ByteOrder.LITTLE_ENDIAN).putInt(28, 1000).putInt(32, s.type)
+        val e = s.recs.isEmpty()
+        b.putDouble(36, if (e) 0.0 else s.xmin).putDouble(44, if (e) 0.0 else s.ymin).putDouble(52, if (e) 0.0 else s.xmax).putDouble(60, if (e) 0.0 else s.ymax)
+        return b.array()
+    }
+
+    private fun utf8Fit(s: String, max: Int): ByteArray {
+        var t = s.replace('\n', ' ')
+        while (t.toByteArray(Charsets.UTF_8).size > max) t = t.dropLast(1)
+        return t.toByteArray(Charsets.UTF_8)
+    }
+
+    private fun dbf(list: List<XF>): ByteArray {
+        val fields = listOf("NAME" to 80, "CODE" to 40, "LAYER" to 40, "DESC" to 254, "ELEV_M" to 12, "ACC_M" to 10, "SAMPLES" to 6, "LENGTH_M" to 14, "AREA_M2" to 16, "DATE" to 20)
+        val numeric = setOf("ELEV_M", "ACC_M", "SAMPLES", "LENGTH_M", "AREA_M2")
+        val recLen = 1 + fields.sumOf { it.second }
+        val hdrLen = 32 + 32 * fields.size + 1
+        val out = ByteArrayOutputStream()
+        val h = le(32)
+        val now = java.util.Calendar.getInstance()
+        h.put(3.toByte()).put((now.get(java.util.Calendar.YEAR) - 1900).toByte()).put((now.get(java.util.Calendar.MONTH) + 1).toByte()).put(now.get(java.util.Calendar.DAY_OF_MONTH).toByte())
+        h.putInt(list.size).putShort(hdrLen.toShort()).putShort(recLen.toShort())
+        out.write(h.array())
+        for ((n, w) in fields) {
+            val fd = ByteArray(32)
+            val nb = n.toByteArray(Charsets.US_ASCII)
+            System.arraycopy(nb, 0, fd, 0, nb.size)
+            fd[11] = (if (n in numeric) 'N' else 'C').code.toByte()
+            fd[16] = w.toByte()
+            fd[17] = (when (n) { "SAMPLES" -> 0; "AREA_M2", "LENGTH_M", "ELEV_M", "ACC_M" -> 3; else -> 0 }).toByte()
+            out.write(fd)
+        }
+        out.write(0x0D)
+        for (f in list) {
+            out.write(' '.code)
+            val p0 = f.pts[0]
+            val vals = mapOf(
+                "NAME" to f.name, "CODE" to f.code, "LAYER" to f.layer, "DESC" to f.desc,
+                "ELEV_M" to (if (f.type == 0 && !p0.alt.isNaN()) f3(p0.alt) else ""),
+                "ACC_M" to (if (f.type == 0 && !p0.acc.isNaN()) f3(p0.acc) else ""),
+                "SAMPLES" to (if (f.type == 0) p0.n.toString() else ""),
+                "LENGTH_M" to (if (f.type > 0) f3(len(f)) else ""),
+                "AREA_M2" to (if (f.type == 2) f3(area(f)) else ""),
+                "DATE" to t(f.time))
+            for ((n, w) in fields) {
+                val v = vals[n] ?: ""
+                val cell = ByteArray(w) { ' '.code.toByte() }
+                val b = utf8Fit(v, w)
+                if (n in numeric) System.arraycopy(b, 0, cell, w - b.size, b.size) else System.arraycopy(b, 0, cell, 0, b.size)
+                out.write(cell)
+            }
+        }
+        out.write(0x1A)
+        return out.toByteArray()
+    }
+
+    fun shapefileZip(list: List<XF>, crs: Crs): ByteArray {
+        val bos = ByteArrayOutputStream()
+        val zip = ZipOutputStream(bos)
+        fun put(name: String, data: ByteArray) { zip.putNextEntry(ZipEntry(name)); zip.write(data); zip.closeEntry() }
+        val groups = listOf(Triple("points", 1, 0), Triple("lines", 3, 1), Triple("areas", 5, 2))
+        for ((base, shpType, ft) in groups) {
+            val fs = list.filter { (if (it.pts.size == 1) 0 else it.type) == ft && it.pts.isNotEmpty() }
+            if (fs.isEmpty()) continue
+            val s = Shp(shpType)
+            for (f in fs) {
+                var xy = f.pts.map { crs.xy(it) }
+                if (ft == 2) {
+                    var a = 0.0
+                    for (i in xy.indices) { val p = xy[i]; val q2 = xy[(i + 1) % xy.size]; a += p[0] * q2[1] - q2[0] * p[1] }
+                    if (a > 0) xy = xy.reversed()          // outer rings must be clockwise
+                    xy = xy + listOf(xy[0])
+                }
+                for (p in xy) s.grow(p[0], p[1])
+                s.recs.add(shapeBytes(shpType, xy))
+            }
+            val shp = ByteArrayOutputStream(); val shx = ByteArrayOutputStream()
+            val shpLen = 100 + s.recs.sumOf { 8 + it.size }
+            shp.write(header(s, shpLen / 2)); shx.write(header(s, (100 + 8 * s.recs.size) / 2))
+            var offset = 100
+            s.recs.forEachIndexed { i, r ->
+                shp.write(ByteBuffer.allocate(8).order(ByteOrder.BIG_ENDIAN).putInt(i + 1).putInt(r.size / 2).array()); shp.write(r)
+                shx.write(ByteBuffer.allocate(8).order(ByteOrder.BIG_ENDIAN).putInt(offset / 2).putInt(r.size / 2).array())
+                offset += 8 + r.size
+            }
+            put("$base.shp", shp.toByteArray()); put("$base.shx", shx.toByteArray()); put("$base.dbf", dbf(fs))
+            put("$base.prj", crs.prj().toByteArray()); put("$base.cpg", "UTF-8".toByteArray())
+        }
+        put("README.txt", ("Exported by Yogi Map\nCoordinate system: ${crs.label}\nHeights in metres. Areas in m², lengths in m (ellipsoidal).\n").toByteArray())
+        zip.close()
+        return bos.toByteArray()
+    }
+}
+
+// ---------------------------------------------------------------- export screen
+fun MainActivity.exportDialog() {
+    var incSurvey = true; var incPlaces = false; var incTracks = false
+    var crsMode = Store.int("expCrs", 1)   // 0 = WGS84, 1 = UTM
+    val col = vbox().apply { setPadding(dp(18), dp(8), dp(18), dp(8)) }
+    val info = label("", 14f, C.SUB)
+    val inc = hbox(); val crsRow = hbox()
+    fun draw() {
+        inc.removeAllViews(); crsRow.removeAllViews()
+        inc.addView(chip("📐 Survey (${Survey.features.size})", incSurvey) { incSurvey = !incSurvey; draw() })
+        inc.addView(chip("⭐ Places (${Db.points.size})", incPlaces) { incPlaces = !incPlaces; draw() })
+        inc.addView(chip("🥾 Tracks (${Db.tracks.size})", incTracks) { incTracks = !incTracks; draw() })
+        val list = Export.collect(incSurvey, incPlaces, incTracks)
+        val best = Export.bestCrs(list)
+        crsRow.addView(chip("UTM zone ${best.zone}${if (best.south) "S" else "N"} (metres)", crsMode == 1) { crsMode = 1; Store.setInt("expCrs", 1); draw() })
+        crsRow.addView(chip("WGS84 lat/lon", crsMode == 0) { crsMode = 0; Store.setInt("expCrs", 0); draw() })
+        info.text = "${list.size} features. Use UTM for AutoCAD (real metres). GeoJSON and KML are always WGS84."
+    }
+    col.addView(label("Include", 14f, C.SUB, true))
+    col.addView(HorizontalScrollView(this).apply { addView(inc) })
+    col.addView(label("Coordinates", 14f, C.SUB, true).lin(t = dp(10)))
+    col.addView(HorizontalScrollView(this).apply { addView(crsRow) })
+    col.addView(info.lin(t = dp(8)))
+    draw()
+    val formats = listOf(
+        "Shapefile .zip (QGIS, ArcGIS)", "DXF (AutoCAD, Civil 3D)", "GeoJSON (QGIS, web)", "KML (Google Earth)", "CSV with UTM (Excel)")
+    for ((i, fmt) in formats.withIndex()) col.addView(button(fmt, C.CARD2, C.ACCENT) {
+        val list = Export.collect(incSurvey, incPlaces, incTracks)
+        if (list.isEmpty()) { toast("Nothing to export"); return@button }
+        val crs = if (crsMode == 1) Export.bestCrs(list) else Crs(0, false)
+        val d = dayKey()
+        when (i) {
+            0 -> exportBytes("YogiMap-$d-shp.zip", "application/zip", Export.shapefileZip(list, crs))
+            1 -> exportFile("YogiMap-$d.dxf", "application/dxf", Export.dxf(list, crs, Store.int("dxfText", 10) / 10.0))
+            2 -> exportFile("YogiMap-$d.geojson", "application/geo+json", Export.geojson(list))
+            3 -> exportFile("YogiMap-$d.kml", "application/vnd.google-earth.kml+xml", Export.kml(list))
+            else -> exportFile("YogiMap-$d.csv", "text/csv", Export.csv(list, crs))
+        }
+    }.lin(t = dp(6)))
+    AlertDialog.Builder(this).setTitle("Export for GIS / AutoCAD")
+        .setView(android.widget.ScrollView(this).apply { addView(col) })
+        .setNegativeButton("Close", null).show()
+}

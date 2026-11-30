@@ -1,10 +1,14 @@
 package com.yogi.map
 
 import android.Manifest
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration as AndroidConfig
 import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.hardware.GeomagneticField
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -48,12 +52,13 @@ import java.io.File
 import java.util.Locale
 
 /**
- * Yogi Map: a full-screen open map with floating round buttons and a rounded bottom sheet
- * (GPS · Places · Tracks · Health · Tools · Settings), in the spirit of Apple Maps.
+ * Yogi Map: a full-screen open map with floating round buttons and a rounded sheet
+ * (a bottom sheet on phones, a side panel on tablets and in landscape).
  */
 class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener {
     lateinit var map: MapView
     val me = MeOverlay()
+    lateinit var surveyOverlay: SurveyOverlay
     private lateinit var root: FrameLayout
     private lateinit var sheet: LinearLayout
     lateinit var body: LinearLayout
@@ -63,18 +68,28 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
     private lateinit var recBanner: TextView
     private lateinit var compassBtn: TextView
     private lateinit var locBtn: TextView
+    private lateinit var searchBar: View
+    private lateinit var rightCol: LinearLayout
+    private lateinit var zoomCol: LinearLayout
+    private lateinit var crosshair: CrosshairView
     private lateinit var lm: LocationManager
     private lateinit var sm: SensorManager
 
     var loc: Location? = null
     var follow = false
+    var headingUp = false
+    /** True heading (degrees from true north), NaN without a compass. */
     var heading = Float.NaN
+    var magHeading = Float.NaN
+    var declination = 0f
+    var headingAcc = -1
     var satUsed = 0
     var satView = 0
     var satText = ""
     private var gnssCb: Any? = null
     var tab = 0
     var sheetState = 1
+    private var sheetAnim: ValueAnimator? = null
 
     /** Refreshes the open panel once a second (live GPS numbers, recording). */
     var live: (() -> Unit)? = null
@@ -82,12 +97,21 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
     var back: (() -> Unit)? = null
     /** Runs when the current panel is left (e.g. stop measuring). */
     var onLeave: (() -> Unit)? = null
+    /** Gets every GPS fix (survey averaging). */
+    var gpsHook: ((Location) -> Unit)? = null
+    var autoHook: ((Location) -> Unit)? = null
+    /** Map taps go here while drawing a survey line or area. */
+    var captureTap: ((GeoPoint) -> Unit)? = null
+    var capturing = false
+    /** Name, lat, lon of the compass target. */
+    var compassTarget: Triple<String, Double, Double>? = null
 
     // map layers
     private lateinit var events: MapEventsOverlay
     private lateinit var scale: ScaleBarOverlay
     private lateinit var rotation: RotationGestureOverlay
-    private var trails: TilesOverlay? = null
+    private val tileOverlays = LinkedHashMap<String, TilesOverlay>()
+    private var labelOverlay: TilesOverlay? = null
     private val trackLines = ArrayList<Overlay>()
     private val pointMarkers = ArrayList<Overlay>()
     private val temp = LinkedHashMap<String, List<Overlay>>()
@@ -100,7 +124,7 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
     var measureChanged: (() -> Unit)? = null
 
     // activity results
-    var pendingExport: String = ""
+    var pendingBytes: ByteArray = ByteArray(0)
     var photoTarget: ((String) -> Unit)? = null
     var cameraFile: File? = null
     private var pendingKind = 0
@@ -118,11 +142,20 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
         const val RES_IMPORT = 12
         const val RES_CAMERA = 13
         const val RES_PICK = 14
+
+        const val T_GPS = 0
+        const val T_COMPASS = 1
+        const val T_SURVEY = 2
+        const val T_PLACES = 3
+        const val T_TRACKS = 4
+        const val T_HEALTH = 5
+        const val T_TOOLS = 6
+        const val T_SETTINGS = 7
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        Store.init(this); Db.init(this)
+        Store.init(this); Db.init(this); Survey.init(this)
         TrackService.recover()
         lm = getSystemService(LOCATION_SERVICE) as LocationManager
         sm = getSystemService(SENSOR_SERVICE) as SensorManager
@@ -144,7 +177,7 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
         else if (Build.VERSION.SDK_INT >= 23) window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
 
         buildUi()
-        tab = Store.int("tab", 0).coerceIn(0, 5)
+        tab = Store.int("tab2", 0).coerceIn(0, T_SETTINGS)
         showTab(tab)
         handleIntent(intent)
 
@@ -155,7 +188,7 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
                 val b = back
                 when {
                     b != null -> b()
-                    sheetState == 2 -> setSheet(1)
+                    sheetState == 2 && !wide() -> setSheet(1)
                     else -> finish()
                 }
             }
@@ -165,6 +198,11 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleIntent(intent)
+    }
+
+    override fun onConfigurationChanged(newConfig: AndroidConfig) {
+        super.onConfigurationChanged(newConfig)
+        layoutChrome()
     }
 
     /** geo:lat,lon links from other apps. */
@@ -188,10 +226,16 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
     private fun fab(text: String, size: Float = 20f, onClick: () -> Unit): TextView =
         label(text, size, C.TEXT, true).apply {
             gravity = Gravity.CENTER
-            background = ripple(Color.WHITE, 25f)
-            if (Build.VERSION.SDK_INT >= 21) elevation = dpf(4f)
+            background = ripple(Color.WHITE, 26f)
+            elevation = dpf(4f)
             setOnClickListener { onClick() }
         }
+
+    /** Phone in landscape, or a tablet: the sheet becomes a side panel. */
+    fun wide(): Boolean {
+        val c = resources.configuration
+        return c.screenWidthDp >= 600 || c.screenWidthDp > c.screenHeightDp
+    }
 
     @SuppressLint("ClickableViewAccessibility")
     private fun buildUi() {
@@ -202,13 +246,12 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
         map.setMultiTouchControls(true)
         map.isTilesScaledToDpi = true
         map.zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
-        map.setMinZoomLevel(3.0)
-        applyStyle(Store.int("style", 0))
+        map.setMinZoomLevel(2.0)
         map.controller.setZoom(Store.dbl("zoom", 12.0))
         map.controller.setCenter(GeoPoint(Store.dbl("lat", 27.7172), Store.dbl("lon", 85.3240)))
         map.mapOrientation = Store.dbl("rot", 0.0).toFloat()
         map.setOnTouchListener { _, e ->
-            if (e.action == MotionEvent.ACTION_MOVE && follow) { follow = false; drawLocBtn() }
+            if (e.action == MotionEvent.ACTION_MOVE && (follow || headingUp)) { follow = false; headingUp = false; drawLocBtn() }
             false
         }
         map.addMapListener(object : org.osmdroid.events.MapListener {
@@ -224,64 +267,65 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
         scale = ScaleBarOverlay(map).apply {
             setCentred(false)
             setUnitsOfMeasure(ScaleBarOverlay.UnitsOfMeasure.metric)
-            setScaleBarOffset(dp(72), dp(84))
         }
         rotation = RotationGestureOverlay(map).apply { isEnabled = Store.bool("rotate", true) }
-        if (Store.bool("trails", false)) makeTrails()
+        surveyOverlay = SurveyOverlay(this)
+        for (o in Styles.overlays) if (overlayOn(o.id)) tileOverlays[o.id] = makeTiles(o.source, o.id == "relief")
         refreshPoints(false); refreshTracks(false)
-        rebuildOverlays()
+
+        crosshair = CrosshairView(this).apply { visibility = View.GONE }
+        root.addView(crosshair, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.CENTER))
 
         // search bar
-        val search = hbox().apply {
+        searchBar = hbox().apply {
             background = ripple(Color.WHITE, 26f)
-            if (Build.VERSION.SDK_INT >= 21) elevation = dpf(5f)
+            elevation = dpf(5f)
             setPadding(dp(18), 0, dp(18), 0)
             addView(label("🔍  Search places or coordinates", 17f, C.SUB).apply { isSingleLine = true })
             setOnClickListener { searchPanel("") }
         }
-        root.addView(search, FrameLayout.LayoutParams(MATCH, dp(52), Gravity.TOP).also { it.setMargins(dp(12), dp(12), dp(12), 0) })
+        root.addView(searchBar)
 
         recBanner = label("", 15f, Color.WHITE, true).apply {
             gravity = Gravity.CENTER
             background = ripple(C.RED, 18f)
             setPadding(dp(14), dp(7), dp(14), dp(7))
             visibility = View.GONE
-            setOnClickListener { showTab(2) }
+            elevation = dpf(5f)
+            setOnClickListener { showTab(T_TRACKS) }
         }
-        root.addView(recBanner, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.CENTER_HORIZONTAL).also { it.topMargin = dp(72) })
+        root.addView(recBanner)
 
         // right column: layers, compass, my location
-        val rc = vbox()
-        rc.addView(fab("🗺") { layersPanel() }, LinearLayout.LayoutParams(dp(50), dp(50)).also { it.bottomMargin = dp(10) })
+        rightCol = vbox()
+        rightCol.addView(fab("🗺") { layersPanel() }, LinearLayout.LayoutParams(dp(52), dp(52)).also { it.bottomMargin = dp(10) })
         compassBtn = fab("⬆N", 13f) {
+            headingUp = false
             map.mapOrientation = 0f
             map.invalidate()
+            drawLocBtn()
         }.apply { setTextColor(C.RED) }
-        rc.addView(compassBtn, LinearLayout.LayoutParams(dp(50), dp(50)).also { it.bottomMargin = dp(10) })
-        locBtn = fab("➤") { myLocation() }
-        rc.addView(locBtn, LinearLayout.LayoutParams(dp(50), dp(50)))
-        root.addView(rc, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.END).also { it.setMargins(0, dp(76), dp(12), 0) })
+        compassBtn.setOnLongClickListener { showTab(T_COMPASS); true }
+        rightCol.addView(compassBtn, LinearLayout.LayoutParams(dp(52), dp(52)).also { it.bottomMargin = dp(10) })
+        locBtn = fab("➢") { myLocation() }
+        rightCol.addView(locBtn, LinearLayout.LayoutParams(dp(52), dp(52)))
+        root.addView(rightCol)
 
-        // left column: zoom
-        val lc = vbox()
-        lc.addView(fab("＋", 22f) { map.controller.zoomIn() }, LinearLayout.LayoutParams(dp(50), dp(50)).also { it.bottomMargin = dp(10) })
-        lc.addView(fab("－", 22f) { map.controller.zoomOut() }, LinearLayout.LayoutParams(dp(50), dp(50)))
-        root.addView(lc, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.START).also { it.setMargins(dp(12), dp(76), 0, 0) })
+        // zoom
+        zoomCol = vbox()
+        zoomCol.addView(fab("＋", 22f) { map.controller.zoomIn() }, LinearLayout.LayoutParams(dp(52), dp(52)).also { it.bottomMargin = dp(10) })
+        zoomCol.addView(fab("－", 22f) { map.controller.zoomOut() }, LinearLayout.LayoutParams(dp(52), dp(52)))
+        root.addView(zoomCol)
 
         credit = label("", 10f, 0xFF333333.toInt()).apply {
             setBackgroundColor(0xB3FFFFFF.toInt())
             setPadding(dp(6), dp(2), dp(6), dp(2))
+            maxLines = 2
         }
-        root.addView(credit, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.START))
-        drawCredit()
+        root.addView(credit)
 
-        // bottom sheet
-        sheet = vbox().apply {
-            background = rounded(C.BG, dpf(22f)).apply {
-                setCornerRadii(floatArrayOf(dpf(22f), dpf(22f), dpf(22f), dpf(22f), 0f, 0f, 0f, 0f))
-            }
-            if (Build.VERSION.SDK_INT >= 21) elevation = dpf(12f)
-        }
+        // the sheet
+        sheet = vbox().apply { elevation = dpf(12f) }
         val header = vbox().apply { setPadding(0, dp(8), 0, dp(4)) }
         header.addView(View(this).apply { background = rounded(0xFFC7C7CC.toInt(), dpf(3f)) },
             LinearLayout.LayoutParams(dp(40), dp(5)).also { it.gravity = Gravity.CENTER_HORIZONTAL; it.bottomMargin = dp(8) })
@@ -291,14 +335,15 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
         var downY = 0f; var downH = 0; var moved = false
         header.setOnTouchListener { _, e ->
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { downY = e.rawY; downH = sheet.height; moved = false }
+                MotionEvent.ACTION_DOWN -> { downY = e.rawY; downH = sheet.height; moved = false; sheetAnim?.cancel() }
                 MotionEvent.ACTION_MOVE -> {
                     val dy = e.rawY - downY
                     if (Math.abs(dy) > dp(8)) moved = true
-                    if (moved) sheetHeight((downH - dy).toInt().coerceIn(dp(120), (root.height * 0.92).toInt()))
+                    if (moved && !wide()) sheetHeight((downH - dy).toInt().coerceIn(dp(120), (root.height * 0.92).toInt()))
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (!moved) setSheet(if (sheetState >= 2) 0 else sheetState + 1)
+                    if (wide()) setSheet(if (sheetState == 0) 2 else 0)
+                    else if (!moved) setSheet(if (sheetState >= 2) 0 else sheetState + 1)
                     else {
                         val hh = sheet.height.toFloat() / root.height
                         setSheet(if (hh < 0.33f) 0 else if (hh < 0.7f) 1 else 2)
@@ -307,16 +352,46 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
             }
             true
         }
-        scroll = ScrollView(this).apply { isFillViewport = false }
+        scroll = ScrollView(this)
         body = vbox().apply { setPadding(0, dp(4), 0, dp(24)) }
         scroll.addView(body)
         sheet.addView(scroll, LinearLayout.LayoutParams(MATCH, 0, 1f))
-        root.addView(sheet, FrameLayout.LayoutParams(MATCH, dp(300), Gravity.BOTTOM))
+        root.addView(sheet)
         setContentView(root)
-        root.post { setSheet(Store.int("sheet", 1)) }
+
+        applyStyle(Store.int("style", 0))
+        rebuildOverlays()
+        layoutChrome()
+        drawCredit()
     }
 
-    private val tabNames = listOf("📍 GPS", "⭐ Places", "🥾 Tracks", "❤ Health", "📏 Tools", "⚙")
+    /** Places the floating parts for a phone (bottom sheet) or a wide screen (side panel). */
+    private fun layoutChrome() {
+        val w = wide()
+        val sw = if (w) dp(minOf(420, (resources.configuration.screenWidthDp * 0.45).toInt())) else MATCH
+        searchBar.layoutParams = FrameLayout.LayoutParams(sw, dp(52), Gravity.TOP or Gravity.START).also { it.setMargins(dp(12), dp(12), if (w) 0 else dp(12), 0) }
+        rightCol.layoutParams = FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.END).also { it.setMargins(0, if (w) dp(12) else dp(76), dp(12), 0) }
+        zoomCol.layoutParams = if (w) FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.END).also { it.setMargins(0, 0, dp(12), dp(28)) }
+            else FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.START).also { it.setMargins(dp(12), dp(76), 0, 0) }
+        recBanner.layoutParams = FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.CENTER_HORIZONTAL).also { it.topMargin = if (w) dp(14) else dp(72) }
+        credit.layoutParams = if (w) FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.END).also { it.rightMargin = dp(76) }
+            else FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.START)
+        if (w) {
+            sheet.background = rounded(C.BG, dpf(22f))
+            sheet.layoutParams = FrameLayout.LayoutParams(sw, dp(300), Gravity.TOP or Gravity.START).also { it.setMargins(dp(12), dp(72), 0, dp(12)) }
+            scale.setScaleBarOffset(sw + dp(24), dp(20))
+        } else {
+            sheet.background = rounded(C.BG, dpf(22f)).apply {
+                setCornerRadii(floatArrayOf(dpf(22f), dpf(22f), dpf(22f), dpf(22f), 0f, 0f, 0f, 0f))
+            }
+            sheet.layoutParams = FrameLayout.LayoutParams(MATCH, dp(300), Gravity.BOTTOM)
+            scale.setScaleBarOffset(dp(76), dp(84))
+        }
+        root.requestLayout()
+        root.post { setSheet(if (w && sheetState == 1) 2 else Store.int("sheet", 1), animate = false) }
+    }
+
+    private val tabNames = listOf("📍 GPS", "🧭 Compass", "📐 Survey", "⭐ Places", "🥾 Tracks", "❤ Health", "🛠 Tools", "⚙")
 
     private fun drawTabs() {
         tabRow.removeAllViews()
@@ -325,13 +400,15 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
 
     fun showTab(i: Int) {
         tab = i
-        Store.setInt("tab", i)
+        Store.setInt("tab2", i)
         when (i) {
-            0 -> gpsPanel()
-            1 -> placesPanel()
-            2 -> tracksPanel()
-            3 -> healthPanel()
-            4 -> toolsPanel()
+            T_GPS -> gpsPanel()
+            T_COMPASS -> compassPanel()
+            T_SURVEY -> surveyPanel()
+            T_PLACES -> placesPanel()
+            T_TRACKS -> tracksPanel()
+            T_HEALTH -> healthPanel()
+            T_TOOLS -> toolsPanel()
             else -> settingsPanel()
         }
     }
@@ -350,9 +427,9 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
             })
             r.addView(label(title, 22f, C.TEXT, true).lin(0, WRAP, 1f))
             if (sub) r.addView(label("✕", 18f, C.SUB, true).apply {
-                gravity = Gravity.CENTER; background = ripple(C.CARD2, 16f)
+                gravity = Gravity.CENTER; background = ripple(C.CARD2, 17f)
                 setOnClickListener { back?.invoke() }
-            }, LinearLayout.LayoutParams(dp(34), dp(34)))
+            }, LinearLayout.LayoutParams(dp(36), dp(36)))
             body.addView(r)
         }
         build(body)
@@ -362,49 +439,94 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
     fun sheetHeight(px: Int) {
         sheet.layoutParams.height = px
         sheet.requestLayout()
-        (credit.layoutParams as FrameLayout.LayoutParams).bottomMargin = px
-        credit.requestLayout()
+        if (!wide()) {
+            (credit.layoutParams as FrameLayout.LayoutParams).bottomMargin = px
+            credit.requestLayout()
+        }
     }
 
-    fun setSheet(state: Int) {
+    fun setSheet(state: Int, animate: Boolean = true) {
         sheetState = state.coerceIn(0, 2)
         Store.setInt("sheet", sheetState)
         val hh = root.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
-        sheetHeight(when (sheetState) { 0 -> dp(150); 1 -> (hh * 0.46).toInt(); else -> (hh * 0.9).toInt() })
+        val target = if (wide()) { if (sheetState == 0) dp(118) else hh - dp(84) }
+            else when (sheetState) { 0 -> dp(150); 1 -> (hh * 0.46).toInt(); else -> (hh * 0.9).toInt() }
+        sheetAnim?.cancel()
+        val from = sheet.layoutParams.height
+        if (!animate || from <= 0 || from == target) { sheetHeight(target); return }
+        sheetAnim = ValueAnimator.ofInt(from, target).apply {
+            duration = 220
+            addUpdateListener { sheetHeight(it.animatedValue as Int) }
+            start()
+        }
     }
 
-    /** Make sure the sheet is at least half open. */
-    fun openSheet() { if (sheetState == 0) setSheet(1) }
+    /** Make sure the sheet is open enough to read. */
+    fun openSheet() { if (sheetState == 0) setSheet(if (wide()) 2 else 1) }
+
+    fun showCrosshair(on: Boolean) { crosshair.visibility = if (on) View.VISIBLE else View.GONE }
 
     // ------------------------------------------------------------------ map layers
+    fun styleIndex() = Store.int("style", 0).coerceIn(0, Styles.all.size - 1)
+
     fun applyStyle(i: Int) {
         val idx = i.coerceIn(0, Styles.all.size - 1)
         val s = Styles.all[idx]
+        val keyName = s.needsKey
+        if (keyName != null && !Keys.has(keyName)) {
+            if (::credit.isInitialized && styleIndex() != idx) keyDialog(keyName, idx) else if (idx != 0) applyStyle(0)
+            return
+        }
         val g = s.source.google
         if (g != null && Google.token(g).isEmpty()) {
-            // Google layers need a session made with the person's own key first
-            if (!Google.hasKey()) { if (::credit.isInitialized) googleKeyDialog(idx) else applyStyle(0); return }
-            if (::credit.isInitialized) toast("Connecting to Google…") else applyStyle(0)
+            if (styleIndex() != idx) toast("Connecting to Google…") else applyStyleNow(0)
             bg {
                 val err = Google.ensure(g)
-                ui { if (err == null) applyStyle(idx) else { toast("Google: $err"); if (styleIndex() == idx) applyStyle(0) } }
+                ui { if (err == null) applyStyleNow(idx) else { toast("Google: $err"); if (styleIndex() == idx) applyStyleNow(0) } }
             }
             return
         }
-        Store.setInt("style", idx)
-        map.setTileSource(s.source)
-        map.setMaxZoomLevel(s.source.maximumZoomLevel.toDouble())
-        if (map.zoomLevelDouble > s.source.maximumZoomLevel) map.controller.setZoom(s.source.maximumZoomLevel.toDouble())
-        if (::credit.isInitialized) { googleCopy = ""; drawCredit(); updateGoogleCredit() }
+        applyStyleNow(idx)
     }
 
-    fun styleIndex() = Store.int("style", 0).coerceIn(0, Styles.all.size - 1)
+    private fun applyStyleNow(idx: Int) {
+        val s = Styles.all[idx]
+        Store.setInt("style", idx)
+        map.setTileSource(s.source)
+        map.setMaxZoomLevel(maxOf(s.source.maximumZoomLevel.toDouble(), 19.0))
+        labelOverlay?.onDetach(map)
+        labelOverlay = s.labels?.let { makeTiles(it, false) }
+        googleCopy = ""
+        rebuildOverlays()
+        drawCredit(); updateGoogleCredit()
+    }
+
+    private fun makeTiles(src: UrlTiles, faint: Boolean): TilesOverlay {
+        val tp = MapTileProviderBasic(applicationContext, src)
+        return TilesOverlay(tp, this).apply {
+            setLoadingBackgroundColor(Color.TRANSPARENT)
+            setLoadingLineColor(Color.TRANSPARENT)
+            if (faint) setColorFilter(ColorMatrixColorFilter(ColorMatrix(floatArrayOf(
+                1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 0.35f, 0f))))
+        }
+    }
+
+    fun overlayOn(id: String) = Store.bool(if (id == "trails") "trails" else "ov_$id", false)
+
+    fun setOverlay(id: String, on: Boolean) {
+        Store.setBool(if (id == "trails") "trails" else "ov_$id", on)
+        val o = Styles.overlays.first { it.id == id }
+        if (on && !tileOverlays.containsKey(id)) tileOverlays[id] = makeTiles(o.source, id == "relief")
+        if (!on) tileOverlays.remove(id)?.onDetach(map)
+        rebuildOverlays(); drawCredit()
+    }
 
     private var googleCopy = ""
     private var copyJob: Runnable? = null
 
     /** Google needs its copyright for the area on screen; asked again (gently) after the map moves. */
     fun updateGoogleCredit() {
+        if (!::credit.isInitialized) return
         val g = Styles.all[styleIndex()].source.google ?: return
         copyJob?.let { h.removeCallbacks(it) }
         val r = Runnable {
@@ -420,36 +542,24 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
     }
 
     private fun drawCredit() {
+        if (!::credit.isInitialized) return
         val st = Styles.all[styleIndex()]
         var s = if (st.source.google != null) "Google Maps" + (if (googleCopy.isNotBlank()) " · $googleCopy" else "") else st.credit
-        if (trails != null) s += " · " + Styles.trailsCredit
+        for (o in Styles.overlays) if (tileOverlays.containsKey(o.id)) s += " · " + o.credit
         credit.text = s
-    }
-
-    private fun makeTrails() {
-        val tp = MapTileProviderBasic(applicationContext, Styles.trails)
-        trails = TilesOverlay(tp, this).apply {
-            setLoadingBackgroundColor(Color.TRANSPARENT)
-            setLoadingLineColor(Color.TRANSPARENT)
-        }
-    }
-
-    fun setTrails(on: Boolean) {
-        Store.setBool("trails", on)
-        if (on && trails == null) makeTrails()
-        if (!on) { trails?.onDetach(map); trails = null }
-        rebuildOverlays(); drawCredit()
     }
 
     fun rebuildOverlays() {
         val o = map.overlays
         o.clear()
         o.add(events)
-        trails?.let { o.add(it) }
+        o.addAll(tileOverlays.values)
+        labelOverlay?.let { o.add(it) }
         o.addAll(trackLines)
         liveLine?.let { o.add(it) }
         temp["route"]?.let { o.addAll(it) }
         temp["measure"]?.let { o.addAll(it) }
+        o.add(surveyOverlay)
         o.addAll(pointMarkers)
         temp["search"]?.let { o.addAll(it) }
         temp["pin"]?.let { o.addAll(it) }
@@ -511,22 +621,21 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
     }
 
     fun goTo(lat: Double, lon: Double, zoom: Double? = null) {
-        follow = false; drawLocBtn()
+        follow = false; headingUp = false; drawLocBtn()
         map.controller.animateTo(GeoPoint(lat, lon), zoom ?: maxOf(map.zoomLevelDouble, 15.0), 600L)
     }
 
     fun zoomTo(pts: List<GeoPoint>) {
         if (pts.isEmpty()) return
-        if (pts.size == 1) { goTo(pts[0].latitude, pts[0].longitude, 16.0); return }
-        follow = false; drawLocBtn()
+        if (pts.size == 1) { goTo(pts[0].latitude, pts[0].longitude, maxOf(map.zoomLevelDouble, 17.0)); return }
+        follow = false; headingUp = false; drawLocBtn()
         val bb = BoundingBox.fromGeoPointsSafe(pts)
-        map.post { map.zoomToBoundingBox(bb.increaseByScale(1.25f), true, dp(40)) }
+        map.post { map.zoomToBoundingBox(bb.increaseByScale(1.3f), true, dp(40)) }
     }
 
     private fun onMapTap(p: GeoPoint, long: Boolean) {
-        if (measuring) {
-            measurePts.add(p); measureChanged?.invoke(); return
-        }
+        captureTap?.let { it(p); return }
+        if (measuring) { measurePts.add(p); measureChanged?.invoke(); return }
         if (!long && hasTemp("pin")) { setTemp("pin", null); showTab(tab); return }
         showPoint(p.latitude, p.longitude, if (long) "Dropped pin" else "Point on map")
     }
@@ -540,19 +649,25 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
         if (Build.VERSION.SDK_INT >= 23) requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), REQ_LOC)
     }
 
+    /** Tap: go to me and follow · again: map turns with me (heading up) · again: free map. */
     private fun myLocation() {
         if (!hasLoc()) { askLocation(); return }
         val l = loc
-        if (l == null) { toast("Waiting for GPS… go near a window or outside"); follow = true; drawLocBtn(); return }
-        follow = true
+        when {
+            !follow -> { follow = true; headingUp = false }
+            !headingUp && !heading.isNaN() -> { headingUp = true; toast("Map turns with you") }
+            else -> { follow = false; headingUp = false; map.mapOrientation = 0f }
+        }
         drawLocBtn()
-        map.controller.animateTo(GeoPoint(l.latitude, l.longitude), maxOf(map.zoomLevelDouble, 16.0), 600L)
+        if (l == null) { toast("Waiting for GPS… go near a window or outside"); return }
+        if (follow) map.controller.animateTo(GeoPoint(l.latitude, l.longitude), maxOf(map.zoomLevelDouble, 16.0), 600L)
+        map.invalidate()
     }
 
     private fun drawLocBtn() {
         if (!::locBtn.isInitialized) return
         locBtn.setTextColor(if (follow) C.ACCENT else C.TEXT)
-        locBtn.text = if (follow) "➤" else "➢"
+        locBtn.text = if (headingUp) "🧭" else if (follow) "➤" else "➢"
     }
 
     @SuppressLint("MissingPermission")
@@ -596,13 +711,15 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
     }
 
     override fun onLocationChanged(l: Location) {
-        val cur = loc
         val isGps = l.provider == LocationManager.GPS_PROVIDER
+        if (isGps) try { gpsHook?.invoke(l) } catch (_: Exception) {}
+        val cur = loc
         val better = cur == null || isGps || l.time - cur.time > 15_000 || (l.hasAccuracy() && l.accuracy <= cur.accuracy)
         if (!better) return
         val first = cur == null
         loc = l
         me.lat = l.latitude; me.lon = l.longitude; me.accuracy = if (l.hasAccuracy()) l.accuracy else 0f
+        declination = GeomagneticField(l.latitude.toFloat(), l.longitude.toFloat(), l.altitude.toFloat(), System.currentTimeMillis()).declination
         if (follow || (first && !Store.bool("moved", false))) {
             map.controller.animateTo(GeoPoint(l.latitude, l.longitude), if (first) maxOf(map.zoomLevelDouble, 15.0) else map.zoomLevelDouble, 500L)
             if (first) Store.setBool("moved", true)
@@ -628,6 +745,7 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
         checkSelfPermission(Manifest.permission.ACTIVITY_RECOGNITION) == PackageManager.PERMISSION_GRANTED
 
     fun hasStepSensor() = sm.getDefaultSensor(Sensor.TYPE_STEP_COUNTER) != null
+    fun hasCompass() = sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR) != null
 
     fun askSteps() {
         if (Build.VERSION.SDK_INT >= 29) requestPermissions(arrayOf(Manifest.permission.ACTIVITY_RECOGNITION), REQ_ACT)
@@ -637,27 +755,38 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
         when (e.sensor.type) {
             Sensor.TYPE_STEP_COUNTER -> Health.onStepCounter(e.values[0].toLong())
             Sensor.TYPE_ROTATION_VECTOR -> {
+                headingAcc = e.accuracy
                 val v = if (e.values.size > 4) e.values.copyOf(4) else e.values
                 SensorManager.getRotationMatrixFromVector(rm, v)
                 SensorManager.getOrientation(rm, ori)
                 @Suppress("DEPRECATION")
                 val rot = windowManager.defaultDisplay.rotation
                 var az = Math.toDegrees(ori[0].toDouble()).toFloat() + rot * 90f
-                loc?.let { az += GeomagneticField(it.latitude.toFloat(), it.longitude.toFloat(), it.altitude.toFloat(), System.currentTimeMillis()).declination }
                 az = (az % 360 + 360) % 360
-                heading = if (heading.isNaN()) az else {
-                    var d = az - heading
+                magHeading = if (magHeading.isNaN()) az else {
+                    var d = az - magHeading
                     if (d > 180) d -= 360; if (d < -180) d += 360
-                    ((heading + d * 0.2f) % 360 + 360) % 360
+                    ((magHeading + d * 0.2f) % 360 + 360) % 360
                 }
+                heading = ((magHeading + declination) % 360 + 360) % 360
                 me.heading = heading
                 val now = System.currentTimeMillis()
-                if (now - lastHeadDraw > 150 && !me.lat.isNaN()) { lastHeadDraw = now; map.invalidate() }
+                if (now - lastHeadDraw > 120) {
+                    lastHeadDraw = now
+                    if (headingUp) { map.mapOrientation = -heading; compassBtn.rotation = -heading }
+                    if (!me.lat.isNaN() || headingUp) map.invalidate()
+                    compassLive?.invoke()
+                }
             }
         }
     }
 
-    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+    /** Updates the compass panel ~8 times a second. */
+    var compassLive: (() -> Unit)? = null
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
+        if (sensor?.type == Sensor.TYPE_ROTATION_VECTOR) headingAcc = accuracy
+    }
 
     // ------------------------------------------------------------------ lifecycle
     override fun onResume() {
@@ -666,7 +795,6 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
         startLocation()
         startSensors()
         h.post(ticker)
-        if (TrackService.running && Store.bool("screenOn", false)) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
     override fun onPause() {
@@ -675,13 +803,13 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
         sm.unregisterListener(this)
         val c = map.mapCenter
         Store.setDbl("lat", c.latitude); Store.setDbl("lon", c.longitude)
-        Store.setDbl("zoom", map.zoomLevelDouble); Store.setDbl("rot", map.mapOrientation.toDouble())
+        Store.setDbl("zoom", map.zoomLevelDouble); Store.setDbl("rot", if (headingUp) 0.0 else map.mapOrientation.toDouble())
         map.onPause()
         super.onPause()
     }
 
     private fun tick() {
-        compassBtn.rotation = map.mapOrientation
+        if (!headingUp) compassBtn.rotation = map.mapOrientation
         val rec = TrackService.running
         if (rec) {
             recBanner.visibility = View.VISIBLE
@@ -697,7 +825,8 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
         } else {
             recBanner.visibility = View.GONE
             if (liveLine != null) { liveLine = null; liveCount = -1; refreshTracks() }
-            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            if (!capturing && gpsHook == null) window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            else window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
         try { live?.invoke() } catch (_: Exception) {}
     }
@@ -737,19 +866,23 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
     }
 
     // ------------------------------------------------------------------ files
-    fun exportFile(name: String, mime: String, content: String) {
-        pendingExport = content
+    fun exportFile(name: String, mime: String, content: String) = exportBytes(name, mime, content.toByteArray())
+
+    fun exportBytes(name: String, mime: String, bytes: ByteArray) {
+        pendingBytes = bytes
         try {
             @Suppress("DEPRECATION")
             startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(mime).putExtra(Intent.EXTRA_TITLE, name), RES_EXPORT)
-        } catch (_: Exception) { shareFile(name, mime, content) }
+        } catch (_: Exception) { shareBytes(name, mime, bytes) }
     }
 
-    fun shareFile(name: String, mime: String, content: String) {
+    fun shareFile(name: String, mime: String, content: String) = shareBytes(name, mime, content.toByteArray())
+
+    fun shareBytes(name: String, mime: String, bytes: ByteArray) {
         try {
             val dir = File(cacheDir, "share"); dir.mkdirs()
             val f = File(dir, name.replace(Regex("[^A-Za-z0-9._ -]"), "_"))
-            f.writeText(content)
+            f.writeBytes(bytes)
             val uri = androidx.core.content.FileProvider.getUriForFile(this, "com.yogi.map.files", f)
             startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Share $name"))
@@ -799,10 +932,10 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
             RES_EXPORT -> {
                 val u = data?.data ?: return
                 try {
-                    contentResolver.openOutputStream(u, "wt")?.use { it.write(pendingExport.toByteArray()) }
+                    contentResolver.openOutputStream(u, "wt")?.use { it.write(pendingBytes) }
                     toast("Saved")
                 } catch (e: Exception) { toast("Could not save: ${e.message}") }
-                pendingExport = ""
+                pendingBytes = ByteArray(0)
             }
             RES_IMPORT -> {
                 val u = data?.data ?: return
@@ -849,7 +982,7 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
     fun fromMe(lat: Double, lon: Double): String {
         val l = loc ?: return ""
         val d = Geo.distance(l.latitude, l.longitude, lat, lon)
-        if (d < 5) return "You are here"
+        if (d < 3) return "You are here"
         val b = Geo.bearing(l.latitude, l.longitude, lat, lon)
         return distText(d) + " " + Geo.compass(b) + String.format(Locale.US, " (%.0f°) from you", b)
     }

@@ -133,7 +133,7 @@ fun MainActivity.trackDetail(t: Trk) {
             },
             "🗑 Delete" to {
                 AlertDialog.Builder(this).setTitle("Delete this track?")
-                    .setPositiveButton("Delete") { _, _ -> Db.deleteTrack(t); refreshTracks(); showTab(2) }
+                    .setPositiveButton("Delete") { _, _ -> Db.deleteTrack(t); refreshTracks(); showTab(MainActivity.T_TRACKS) }
                     .setNegativeButton("Cancel", null).show()
             }, textColor = C.RED).lin(t = dp(6)))
         b.addView(a)
