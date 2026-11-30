@@ -261,7 +261,12 @@ fun MainActivity.layersPanel() {
         toggle("⭐ My places", Store.bool("showPts", true)) { Store.setBool("showPts", it); refreshPoints() }
         toggle("🔄 Turn map with two fingers", Store.bool("rotate", true)) { Store.setBool("rotate", it); restartRotate(it) }
         b.addView(c)
-        b.addView(label("Google Maps and Google Earth pictures cannot be shown inside other apps (Google's rules). Use \"Open in other map app\" on any point to see it there.", 13f, C.SUB).lin(l = dp(16), r = dp(16), t = dp(6)))
+        val gc = card()
+        gc.addView(label("GOOGLE MAPS", 13f, C.SUB, true))
+        gc.addView(label(if (Google.hasKey()) "Your Google API key is set. Pick a Google map above."
+            else "Google maps (roadmap, satellite, hybrid, terrain) work with your own free Google API key, through Google's official Map Tiles API.", 14f, C.SUB).lin(t = dp(4)))
+        gc.addView(buttons((if (Google.hasKey()) "Change Google key" else "Add Google key") to { googleKeyDialog(-1) }).lin(t = dp(8)))
+        b.addView(gc)
     }
 }
 
@@ -433,4 +438,30 @@ fun MainActivity.settingsPanel(): Unit = panel("Settings") { b ->
         "• Map engine: osmdroid (Apache 2.0)", 13f, C.SUB).lin(t = dp(4)))
     ac.addView(label("Yogi Map " + try { packageManager.getPackageInfo(packageName, 0).versionName } catch (_: Exception) { "" }, 13f, C.SUB).apply { gravity = Gravity.END }.lin(t = dp(6)))
     b.addView(ac)
+}
+
+/** Asks for the person's own Google Maps Platform API key (kept only on this phone). */
+fun MainActivity.googleKeyDialog(styleAfter: Int) {
+    val col = vbox().apply { setPadding(dp(20), dp(8), dp(20), dp(8)) }
+    col.addView(label("Google only allows its maps in apps through its official API, with a key. It is free for normal personal use (Google gives a monthly free amount; you need a Google Cloud account with billing turned on).\n\n" +
+        "1. Open console.cloud.google.com and make a project\n" +
+        "2. Turn on \"Map Tiles API\"\n" +
+        "3. Credentials → Create API key (you can limit it to Map Tiles API)\n" +
+        "4. Paste the key here\n\n" +
+        "The key stays only on this phone.", 14f, C.SUB))
+    val f = field("Google API key (AIza…)", Google.key())
+    col.addView(f.lin(t = dp(10)))
+    col.addView(button("Open Google Cloud console", C.CARD2, C.ACCENT) {
+        try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://console.cloud.google.com/apis/library/tile.googleapis.com"))) } catch (_: Exception) {}
+    }.lin(t = dp(8)))
+    android.app.AlertDialog.Builder(this).setTitle("Google maps key")
+        .setView(android.widget.ScrollView(this).apply { addView(col) })
+        .setPositiveButton("Save") { _, _ ->
+            Store.setStr("gkey", f.text.toString().trim())
+            Google.forget()
+            if (!Google.hasKey()) { toast("Key removed"); if (Styles.all[styleIndex()].source.google != null) applyStyle(0) }
+            else applyStyle(if (styleAfter >= 0) styleAfter else Styles.all.indexOfFirst { it.source.google == "hybrid" })
+            if (back != null) layersPanel()
+        }
+        .setNegativeButton("Cancel", null).show()
 }

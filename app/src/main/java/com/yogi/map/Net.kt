@@ -32,6 +32,26 @@ object Net {
         } finally { c.disconnect() }
     }
 
+    /** POST a JSON body; returns the response text or throws with the server's message. */
+    fun post(url: String, json: String): String {
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.connectTimeout = 15000; c.readTimeout = 15000
+        c.requestMethod = "POST"
+        c.doOutput = true
+        c.setRequestProperty("User-Agent", UA)
+        c.setRequestProperty("Content-Type", "application/json")
+        try {
+            c.outputStream.use { it.write(json.toByteArray()) }
+            val code = c.responseCode
+            if (code !in 200..299) {
+                val err = try { c.errorStream?.bufferedReader()?.use { it.readText() } ?: "" } catch (_: Exception) { "" }
+                val msg = try { JSONObject(err).getJSONObject("error").optString("message") } catch (_: Exception) { "" }
+                throw RuntimeException(msg.ifBlank { "HTTP $code" })
+            }
+            return c.inputStream.bufferedReader().use { it.readText() }
+        } finally { c.disconnect() }
+    }
+
     private val gates = HashMap<String, Long>()
     /** Waits so that one service gets at most one request a second. */
     private fun gate(name: String) {

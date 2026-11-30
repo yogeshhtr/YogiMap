@@ -18,12 +18,15 @@ import org.osmdroid.views.overlay.Overlay
 /** A tile layer from a URL template with {z} {x} {y}. Only sources whose terms allow use in apps. */
 class UrlTiles(
     name: String, minZ: Int, maxZ: Int, ext: String,
-    private val template: String, private val subs: List<String>, copyright: String
+    private val template: String, private val subs: List<String>, copyright: String,
+    /** Google Map Tiles API map type (official API, needs the user's own key), or null. */
+    val google: String? = null
 ) : OnlineTileSourceBase(name, minZ, maxZ, 256, ext, arrayOf(template), copyright) {
     override fun getTileURLString(pMapTileIndex: Long): String {
         val z = MapTileIndex.getZoom(pMapTileIndex)
         val x = MapTileIndex.getX(pMapTileIndex)
         val y = MapTileIndex.getY(pMapTileIndex)
+        if (google != null) return "https://tile.googleapis.com/v1/2dtiles/$z/$x/$y?session=" + Google.token(google) + "&key=" + Google.key()
         val s = if (subs.isEmpty()) "" else subs[((x + y) and 0x7fffffff) % subs.size]
         return template.replace("{s}", s).replace("{z}", z.toString()).replace("{x}", x.toString()).replace("{y}", y.toString())
     }
@@ -48,7 +51,11 @@ object Styles {
         MapStyle("Satellite", "Sentinel-2 cloudless · 10 m imagery", UrlTiles("s2cloudless2020", 0, 15, ".jpg",
             "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2020_3857/default/g/{z}/{y}/{x}.jpg", emptyList(),
             "Sentinel-2 cloudless by EOX IT Services GmbH (Copernicus Sentinel data 2020)"),
-            "Sentinel-2 cloudless – https://s2maps.eu by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2020)")
+            "Sentinel-2 cloudless – https://s2maps.eu by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2020)"),
+        MapStyle("Google Roadmap", "Google Maps · needs your own API key", UrlTiles("google-roadmap", 0, 21, ".png", "google", emptyList(), "Google", "roadmap"), "Google Maps"),
+        MapStyle("Google Satellite", "Google satellite photos · needs your own API key", UrlTiles("google-satellite", 0, 21, ".jpg", "google", emptyList(), "Google", "satellite"), "Google Maps"),
+        MapStyle("Google Hybrid", "Satellite with roads and names · needs your own API key", UrlTiles("google-hybrid", 0, 21, ".jpg", "google", emptyList(), "Google", "hybrid"), "Google Maps"),
+        MapStyle("Google Terrain", "Hills and contours · needs your own API key", UrlTiles("google-terrain", 0, 21, ".png", "google", emptyList(), "Google", "terrain"), "Google Maps")
     )
 
     val trails = UrlTiles("wmt-hiking", 0, 18, ".png",
@@ -143,4 +150,56 @@ object Pins {
         cache[key] = dr
         return dr
     }
+}
+
+/**
+ * Google Maps layers through Google's official Map Tiles API (2D tiles), with the person's own API key.
+ * A session token is made once per map type and reused until it expires (about two weeks).
+ */
+object Google {
+    fun key(): String = Store.str("gkey").trim()
+    fun hasKey() = key().length > 20
+
+    private val tokens = HashMap<String, String>()
+
+    fun token(type: String): String {
+        synchronized(tokens) { tokens[type]?.let { return it } }
+        val exp = Store.long("gx_$type", 0)
+        val t = Store.str("gs_$type")
+        if (t.isNotEmpty() && exp > System.currentTimeMillis() / 1000 + 3600 && Store.str("gk_$type") == key()) {
+            synchronized(tokens) { tokens[type] = t }
+            return t
+        }
+        return ""
+    }
+
+    /** Makes a session token if needed (network: call off the main thread). Returns an error text, or null when ready. */
+    fun ensure(type: String): String? {
+        if (!hasKey()) return "No Google API key"
+        if (token(type).isNotEmpty()) return null
+        val body = org.json.JSONObject()
+        body.put("mapType", if (type == "hybrid") "satellite" else type)
+        body.put("language", java.util.Locale.getDefault().toLanguageTag())
+        body.put("region", java.util.Locale.getDefault().country.ifBlank { "NP" })
+        if (type == "hybrid" || type == "terrain") body.put("layerTypes", org.json.JSONArray().put("layerRoadmap"))
+        return try {
+            val o = org.json.JSONObject(Net.post("https://tile.googleapis.com/v1/createSession?key=" + key(), body.toString()))
+            val s = o.getString("session")
+            Store.setStr("gs_$type", s)
+            Store.setLong("gx_$type", o.optString("expiry", "0").toLongOrNull() ?: (System.currentTimeMillis() / 1000 + 86400))
+            Store.setStr("gk_$type", key())
+            synchronized(tokens) { tokens[type] = s }
+            null
+        } catch (e: Exception) { e.message ?: "failed" }
+    }
+
+    fun forget() { synchronized(tokens) { tokens.clear() } }
+
+    /** Google's required copyright text for the area on screen. */
+    fun copyright(type: String, zoom: Int, n: Double, s: Double, e: Double, w: Double): String? = try {
+        val o = org.json.JSONObject(Net.get(String.format(java.util.Locale.US,
+            "https://tile.googleapis.com/tile/v1/viewport?session=%s&key=%s&zoom=%d&north=%.5f&south=%.5f&east=%.5f&west=%.5f",
+            token(type), key(), zoom, n, s, e, w)))
+        o.optString("copyright").ifBlank { null }
+    } catch (_: Exception) { null }
 }

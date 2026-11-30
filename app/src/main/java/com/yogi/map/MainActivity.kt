@@ -211,6 +211,10 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
             if (e.action == MotionEvent.ACTION_MOVE && follow) { follow = false; drawLocBtn() }
             false
         }
+        map.addMapListener(object : org.osmdroid.events.MapListener {
+            override fun onScroll(event: org.osmdroid.events.ScrollEvent?): Boolean { updateGoogleCredit(); return false }
+            override fun onZoom(event: org.osmdroid.events.ZoomEvent?): Boolean { updateGoogleCredit(); return false }
+        })
         root.addView(map, FrameLayout.LayoutParams(MATCH, MATCH))
 
         events = MapEventsOverlay(object : MapEventsReceiver {
@@ -374,18 +378,50 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
 
     // ------------------------------------------------------------------ map layers
     fun applyStyle(i: Int) {
-        val s = Styles.all[i.coerceIn(0, Styles.all.size - 1)]
-        Store.setInt("style", i.coerceIn(0, Styles.all.size - 1))
+        val idx = i.coerceIn(0, Styles.all.size - 1)
+        val s = Styles.all[idx]
+        val g = s.source.google
+        if (g != null && Google.token(g).isEmpty()) {
+            // Google layers need a session made with the person's own key first
+            if (!Google.hasKey()) { if (::credit.isInitialized) googleKeyDialog(idx) else applyStyle(0); return }
+            if (::credit.isInitialized) toast("Connecting to Google…") else applyStyle(0)
+            bg {
+                val err = Google.ensure(g)
+                ui { if (err == null) applyStyle(idx) else { toast("Google: $err"); if (styleIndex() == idx) applyStyle(0) } }
+            }
+            return
+        }
+        Store.setInt("style", idx)
         map.setTileSource(s.source)
         map.setMaxZoomLevel(s.source.maximumZoomLevel.toDouble())
         if (map.zoomLevelDouble > s.source.maximumZoomLevel) map.controller.setZoom(s.source.maximumZoomLevel.toDouble())
-        if (::credit.isInitialized) drawCredit()
+        if (::credit.isInitialized) { googleCopy = ""; drawCredit(); updateGoogleCredit() }
     }
 
     fun styleIndex() = Store.int("style", 0).coerceIn(0, Styles.all.size - 1)
 
+    private var googleCopy = ""
+    private var copyJob: Runnable? = null
+
+    /** Google needs its copyright for the area on screen; asked again (gently) after the map moves. */
+    fun updateGoogleCredit() {
+        val g = Styles.all[styleIndex()].source.google ?: return
+        copyJob?.let { h.removeCallbacks(it) }
+        val r = Runnable {
+            val bb = map.boundingBox
+            val z = map.zoomLevelDouble.toInt()
+            bg {
+                val c = Google.copyright(g, z, bb.latNorth, bb.latSouth, bb.lonEast, bb.lonWest)
+                if (c != null) ui { googleCopy = c; drawCredit() }
+            }
+        }
+        copyJob = r
+        h.postDelayed(r, 1500)
+    }
+
     private fun drawCredit() {
-        var s = Styles.all[styleIndex()].credit
+        val st = Styles.all[styleIndex()]
+        var s = if (st.source.google != null) "Google Maps" + (if (googleCopy.isNotBlank()) " · $googleCopy" else "") else st.credit
         if (trails != null) s += " · " + Styles.trailsCredit
         credit.text = s
     }

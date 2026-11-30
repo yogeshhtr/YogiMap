@@ -26,7 +26,7 @@ A clean, open map for Android in the spirit of Apple Maps: a full-screen map, bi
 | Ground height | OpenTopoData, then Open-Elevation | on failure the app shows "not available" |
 | Routes | FOSSGIS OSRM demo servers (routing.openstreetmap.de) | demo servers: they can be slow or down |
 
-Google Maps and Google Earth imagery is not shown inside the app, because Google's terms do not allow it. Use **Open in other map app** instead.
+**Google maps (Roadmap, Satellite, Hybrid, Terrain)** work through Google's official **Map Tiles API** with your own API key. Open Maps → Add Google key in the app; the key stays on your phone. Google gives a free monthly amount, but you need a Google Cloud account with billing turned on. The app shows Google's required copyright for the area on screen. Yogi Map does not use the unofficial Google tile links that some QGIS plugins use, because Google's terms forbid them. Google Earth (3D) is not available, so use **Open in other map app** for that.
 
 Permissions: location (only while the app is open or recording, with no background-location permission), notifications (for the recording notice) and physical activity (for steps).
 
