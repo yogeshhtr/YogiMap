@@ -14,7 +14,7 @@ import java.io.File
 import java.util.Locale
 
 // ---------------------------------------------------------------- GPS (SW Maps-like info)
-fun MainActivity.gpsPanel() = panel("My position") { b ->
+fun MainActivity.gpsPanel(): Unit = panel("My position") { b ->
     if (!hasLoc()) {
         val c = card(0xFFFFF4E5.toInt())
         c.addView(label("Allow location", 18f, C.TEXT, true))
@@ -144,7 +144,7 @@ fun MainActivity.searchPanel(initial: String) {
         fun run() {
             val q = f.text.toString().trim()
             if (q.isEmpty() || busy) return
-            (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(f.windowToken, 0)
+            (getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(f.windowToken, 0)
             // coordinates typed in?
             val m = Regex("^(-?\\d{1,2}(?:\\.\\d+)?)\\s*[, ]\\s*(-?\\d{1,3}(?:\\.\\d+)?)$").find(q)
             if (m != null) {
@@ -189,7 +189,7 @@ fun MainActivity.searchPanel(initial: String) {
         if (hasTemp("search")) b.addView(buttons("Clear results from map" to { setTemp("search", null); res.removeAllViews() }).lin(l = dp(12), r = dp(12), b = dp(6)))
         b.addView(res)
         f.requestFocus()
-        f.postDelayed({ (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(f, 0) }, 200)
+        f.postDelayed({ (getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(f, 0) }, 200)
         if (initial.isNotEmpty()) run()
     }
 }
@@ -271,7 +271,7 @@ fun MainActivity.restartRotate(on: Boolean) {
 }
 
 // ---------------------------------------------------------------- tools
-fun MainActivity.toolsPanel() = panel("Tools") { b ->
+fun MainActivity.toolsPanel(): Unit = panel("Tools") { b ->
     fun tool(icon: String, t: String, s: String, f: () -> Unit) {
         val row = hbox().apply {
             background = ripple(C.CARD, 12f)
@@ -311,7 +311,7 @@ fun MainActivity.exportAll() {
         }.show()
 }
 
-fun MainActivity.gotoPanel() = panel("Go to coordinates", sub = true) { b ->
+fun MainActivity.gotoPanel(): Unit = panel("Go to coordinates", sub = true) { b ->
     val c = card()
     val la = field("Latitude, e.g. 27.7172")
     val lo = field("Longitude, e.g. 85.3240")
@@ -380,7 +380,7 @@ fun MainActivity.measurePanel() {
 }
 
 // ---------------------------------------------------------------- settings
-fun MainActivity.settingsPanel() = panel("Settings") { b ->
+fun MainActivity.settingsPanel(): Unit = panel("Settings") { b ->
     val c = card()
     fun row(t: String, opts: List<String>, sel: Int, f: (Int) -> Unit) {
         c.addView(label(t, 15f, C.SUB).lin(t = dp(8)))

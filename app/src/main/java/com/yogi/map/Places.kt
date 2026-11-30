@@ -57,7 +57,7 @@ object Photos {
 }
 
 // ---------------------------------------------------------------- places list
-fun MainActivity.placesPanel() = panel("My places") { b ->
+fun MainActivity.placesPanel(): Unit = panel("My places") { b ->
     val top = card()
     top.addView(buttons(
         "＋ Save my location" to {

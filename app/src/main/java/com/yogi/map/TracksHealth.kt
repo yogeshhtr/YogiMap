@@ -9,7 +9,7 @@ import java.util.Calendar
 import java.util.Locale
 
 // ---------------------------------------------------------------- tracks
-fun MainActivity.tracksPanel() = panel("Tracks") { b ->
+fun MainActivity.tracksPanel(): Unit = panel("Tracks") { b ->
     val c = card()
     if (TrackService.running) {
         c.addView(label(if (TrackService.paused) "⏸ Paused" else "● Recording " + Kind.names[TrackService.kind], 18f, if (TrackService.paused) C.ORANGE else C.RED, true))
@@ -141,7 +141,7 @@ fun MainActivity.trackDetail(t: Trk) {
 }
 
 // ---------------------------------------------------------------- health
-fun MainActivity.healthPanel() = panel("Health") { b ->
+fun MainActivity.healthPanel(): Unit = panel("Health") { b ->
     if (!stepsAllowed() && hasStepSensor()) {
         val pc = card(0xFFFFF4E5.toInt())
         pc.addView(label("Count my steps", 17f, C.TEXT, true))
