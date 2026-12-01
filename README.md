@@ -8,7 +8,8 @@ A clean, open map and field-survey app for Android, in the spirit of Apple Maps 
   - *Open:* OpenStreetMap, OpenTopoMap (contours), CyclOSM, Humanitarian.
   - *Imagery:* Sentinel-2 cloudless 2023 (whole world, 10 m), USGS aerial photos and topo maps (USA).
   - *NASA:* Blue Marble, ASTER 30 m terrain relief, Earth at night (2012), Black Marble (2016).
-  - *My layers (like QGIS QuickMapServices):* add any XYZ tile URL, or import your QGIS “XYZ Tiles” connections file.
+  - *QuickMapServices:* search the NextGIS QuickMapServices catalogue (the same one the QGIS plugin uses) inside the app and add a layer with one tap. Layers from providers whose terms forbid it are flagged.
+  - *My layers:* add any XYZ tile URL, or import your QGIS “XYZ Tiles” connections file.
   - *Overlays on top of any map:* hiking routes, railways, NASA hill shading, surface water 1984–2021 (JRC).
 - **Offline:** every map area you look at is kept on the phone (up to 200 MB to 2 GB).
 - **GPS info:** latitude and longitude in decimal and DMS, UTM, plus code, altitude (above sea level on Android 14+), accuracy, speed, heading, and satellites used/in view for each system.

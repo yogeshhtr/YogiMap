@@ -64,27 +64,27 @@ class MapOverlay(val id: String, val title: String, val source: UrlTiles, val cr
 
 /** Map layers the person adds (an XYZ URL, or imported from QGIS "XYZ Tiles" connections). */
 object Custom {
-    class Layer(val name: String, val url: String, val maxZ: Int)
+    class Layer(val name: String, val url: String, val maxZ: Int, val credit: String = "")
 
     fun list(): List<Layer> {
         val out = ArrayList<Layer>()
         try {
             val a = org.json.JSONArray(Store.str("customLayers", "[]"))
-            for (i in 0 until a.length()) { val o = a.getJSONObject(i); out.add(Layer(o.getString("name"), o.getString("url"), o.optInt("maxz", 19))) }
+            for (i in 0 until a.length()) { val o = a.getJSONObject(i); out.add(Layer(o.getString("name"), o.getString("url"), o.optInt("maxz", 19), o.optString("credit"))) }
         } catch (_: Exception) {}
         return out
     }
 
     fun save(l: List<Layer>) {
         val a = org.json.JSONArray()
-        for (x in l) a.put(org.json.JSONObject().put("name", x.name).put("url", x.url).put("maxz", x.maxZ))
+        for (x in l) a.put(org.json.JSONObject().put("name", x.name).put("url", x.url).put("maxz", x.maxZ).put("credit", x.credit))
         Store.setStr("customLayers", a.toString())
     }
 
-    fun add(name: String, url: String, maxZ: Int = 19): Boolean {
+    fun add(name: String, url: String, maxZ: Int = 19, credit: String = ""): Boolean {
         val u = url.trim()
         if (!(u.startsWith("http://") || u.startsWith("https://")) || !(u.contains("{z}") || u.contains("{q}"))) return false
-        val l = list().filter { it.name != name } + Layer(name.ifBlank { "My layer" }, u, maxZ.coerceIn(1, 22))
+        val l = list().filter { it.name != name } + Layer(name.ifBlank { "My layer" }, u, maxZ.coerceIn(1, 22), credit)
         save(l); Styles.invalidate(); return true
     }
 
@@ -167,7 +167,7 @@ object Styles {
         val l = builtins + Custom.list().mapIndexed { i, c ->
             MapStyle(c.name, c.url.substringAfter("://").substringBefore('/'), "My layers",
                 UrlTiles("custom-" + Integer.toHexString(c.url.hashCode()), 0, c.maxZ, ".png", c.url,
-                    if (c.url.contains("{s}")) listOf("a", "b", "c") else emptyList(), c.name), c.name + " (your layer)")
+                    if (c.url.contains("{s}")) listOf("a", "b", "c") else emptyList(), c.name), if (c.credit.isNotBlank()) c.credit else c.name + " (your layer)")
         }
         cache = l
         return l

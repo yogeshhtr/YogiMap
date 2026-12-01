@@ -295,6 +295,7 @@ fun MainActivity.layersPanel() {
         val kc = card()
         kc.addView(label("MY LAYERS (LIKE QGIS QUICKMAPSERVICES)", 13f, C.SUB, true))
         kc.addView(label("Add any XYZ tile layer you use in QGIS: paste its URL, or import the file from QGIS → Browser → XYZ Tiles → right-click → Save Connections.", 14f, C.SUB).lin(t = dp(4)))
+        kc.addView(button("🔍 Search QuickMapServices (NextGIS)") { qmsPanel() }.lin(t = dp(8)))
         kc.addView(buttons("＋ Add XYZ URL" to { addLayerDialog() }, "📥 Import from QGIS" to { importFile("layers") }).lin(t = dp(8)))
         kc.addView(label("You are responsible for following the terms of layers you add yourself. Some providers (e.g. Google, Bing) do not allow their tiles in other apps.", 12f, C.SUB).lin(t = dp(8)))
         b.addView(kc)
@@ -425,6 +426,7 @@ fun MainActivity.toolsPanel(): Unit = panel("Tools") { b ->
     tool("🎯", "Go to coordinates", "Decimal degrees or UTM") { gotoPanel() }
     tool("🚗", "Route", "Long-press a place, then tap Route") { toast("Long-press the place you want to go to, then tap 🧭 Route") }
     tool("🗺", "Map styles", "OSM, topo, satellite, NASA, your own QGIS layers") { layersPanel() }
+    tool("🔍", "QuickMapServices", "Search the NextGIS catalogue of map layers, as in QGIS") { qmsPanel() }
     tool("🌍", "3D Earth", "Globe with 3D mountains and satellite pictures") { openEarth() }
     tool("🛰", "Satellite data", "Daily images, floods, NDVI, weather, river flow, catchments") { showTab(MainActivity.T_SAT) }
     tool("📥", "Import GPX / KML / CSV", "Places and tracks from other apps") { importFile() }
