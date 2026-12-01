@@ -18,72 +18,110 @@ import org.osmdroid.views.overlay.Overlay
 import java.util.Locale
 
 /**
- * A tile layer from a URL template with {z} {x} {y} {s} {key}. Only sources whose terms allow use in apps:
- * open sources directly, and commercial ones (Google, Esri, Tianditu) only through their official APIs
- * with the person's own key.
+ * A tile layer from a URL template: {z} {x} {y}, {-y} (TMS), {q} (quadkey), {s} (sub-domain), {time} (date).
+ * Built-in layers are open sources whose terms allow use in apps. Layers the person adds themselves
+ * (or imports from QGIS) are used at their own responsibility.
  */
 class UrlTiles(
     name: String, minZ: Int, maxZ: Int, ext: String,
-    private val template: String, private val subs: List<String>, copyright: String,
-    /** Google Map Tiles API map type, or null. */
-    val google: String? = null,
-    /** Which personal API key this source needs (see [Keys]), or null. */
-    val keyName: String? = null
+    private val template: String, private val subs: List<String>, copyright: String
 ) : OnlineTileSourceBase(name, minZ, maxZ, 256, ext, arrayOf(template), copyright) {
     override fun getTileURLString(pMapTileIndex: Long): String {
         val z = MapTileIndex.getZoom(pMapTileIndex)
         val x = MapTileIndex.getX(pMapTileIndex)
         val y = MapTileIndex.getY(pMapTileIndex)
-        if (google != null) return "https://tile.googleapis.com/v1/2dtiles/$z/$x/$y?session=" + Google.token(google) + "&key=" + Keys.get("google")
         val s = if (subs.isEmpty()) "" else subs[((x + y) and 0x7fffffff) % subs.size]
-        var u = template.replace("{s}", s).replace("{z}", z.toString()).replace("{x}", x.toString()).replace("{y}", y.toString())
-        if (keyName != null) u = u.replace("{key}", Keys.get(keyName))
+        var u = template.replace("{s}", s).replace("{z}", z.toString()).replace("{x}", x.toString())
+            .replace("{-y}", ((1 shl z) - 1 - y).toString()).replace("{y}", y.toString())
+        if (u.contains("{q}")) u = u.replace("{q}", quadkey(x, y, z))
         return u
+    }
+
+    companion object {
+        fun quadkey(x: Int, y: Int, z: Int): String {
+            val sb = StringBuilder()
+            for (i in z downTo 1) {
+                var d = 0
+                val m = 1 shl (i - 1)
+                if (x and m != 0) d += 1
+                if (y and m != 0) d += 2
+                sb.append(d)
+            }
+            return sb.toString()
+        }
     }
 }
 
 class MapStyle(
     val title: String, val about: String, val group: String, val source: UrlTiles, val credit: String,
-    /** Optional label layer drawn on top (place names on satellite pictures). */
+    /** Optional label layer drawn on top. */
     val labels: UrlTiles? = null
-) {
-    val needsKey: String? get() = if (source.google != null) "google" else source.keyName
-}
+)
 
 class MapOverlay(val id: String, val title: String, val source: UrlTiles, val credit: String)
 
-/** The person's own API keys for commercial map providers. Kept only on the phone. */
-object Keys {
-    val providers = listOf("google", "esri", "tianditu")
-    fun title(p: String) = when (p) { "google" -> "Google Maps Platform"; "esri" -> "ArcGIS Location Platform (Esri)"; else -> "Tianditu 天地图" }
-    fun get(p: String): String = (if (p == "google") Store.str("gkey") else Store.str("key_$p")).trim()
-    fun set(p: String, v: String) { if (p == "google") Store.setStr("gkey", v.trim()) else Store.setStr("key_$p", v.trim()) }
-    fun has(p: String) = get(p).length >= 16
-    fun howTo(p: String): String = when (p) {
-        "google" -> "Google only allows its maps in other apps through its official Map Tiles API, with your own key. Google gives a free monthly amount (a Google Cloud account with billing turned on is needed).\n\n" +
-            "1. Open console.cloud.google.com and make a project\n2. Turn on \"Map Tiles API\"\n3. Credentials → Create API key\n4. Paste it here"
-        "esri" -> "Esri World Imagery (sharp satellite photos, often better than Google in Nepal and India) works with a free ArcGIS Location Platform account. The free tier includes a large monthly number of map tiles.\n\n" +
-            "1. Sign up at location.arcgis.com (free)\n2. Create an API key with \"Basemaps\" allowed\n3. Paste it here"
-        else -> "Tianditu (天地图) is China's official national map, free with a registered key. It uses CGCS2000, which matches GPS within centimetres (no Chinese offset).\n\n" +
-            "1. Register at console.tianditu.gov.cn\n2. Create an application key (浏览器端 / browser type)\n3. Paste it here"
+/** Map layers the person adds (an XYZ URL, or imported from QGIS "XYZ Tiles" connections). */
+object Custom {
+    class Layer(val name: String, val url: String, val maxZ: Int)
+
+    fun list(): List<Layer> {
+        val out = ArrayList<Layer>()
+        try {
+            val a = org.json.JSONArray(Store.str("customLayers", "[]"))
+            for (i in 0 until a.length()) { val o = a.getJSONObject(i); out.add(Layer(o.getString("name"), o.getString("url"), o.optInt("maxz", 19))) }
+        } catch (_: Exception) {}
+        return out
     }
-    fun signupUrl(p: String) = when (p) {
-        "google" -> "https://console.cloud.google.com/apis/library/tile.googleapis.com"
-        "esri" -> "https://location.arcgis.com/sign-up/"
-        else -> "https://console.tianditu.gov.cn/"
+
+    fun save(l: List<Layer>) {
+        val a = org.json.JSONArray()
+        for (x in l) a.put(org.json.JSONObject().put("name", x.name).put("url", x.url).put("maxz", x.maxZ))
+        Store.setStr("customLayers", a.toString())
+    }
+
+    fun add(name: String, url: String, maxZ: Int = 19): Boolean {
+        val u = url.trim()
+        if (!(u.startsWith("http://") || u.startsWith("https://")) || !(u.contains("{z}") || u.contains("{q}"))) return false
+        val l = list().filter { it.name != name } + Layer(name.ifBlank { "My layer" }, u, maxZ.coerceIn(1, 22))
+        save(l); Styles.invalidate(); return true
+    }
+
+    fun remove(name: String) { save(list().filter { it.name != name }); Styles.invalidate() }
+
+    /** Reads QGIS "XYZ Tiles" connections (Save Connections… XML) or simple "name,url" lines. Returns how many were added. */
+    fun import(text: String): Int {
+        var n = 0
+        val rx = Regex("<xyztiles\\b([^>]*)>", RegexOption.IGNORE_CASE)
+        for (m in rx.findAll(text)) {
+            val attrs = m.groupValues[1]
+            fun attr(k: String) = Regex("\\b$k=\"([^\"]*)\"").find(attrs)?.groupValues?.get(1)
+                ?.replace("&amp;", "&")?.replace("&lt;", "<")?.replace("&gt;", ">")?.replace("&quot;", "\"")
+            val url = attr("url") ?: continue
+            val name = attr("name") ?: "Layer ${n + 1}"
+            val maxz = attr("zmax")?.toIntOrNull() ?: 19
+            if (add(name, url, maxz)) n++
+        }
+        if (n == 0) for (line in text.lines()) {
+            val parts = line.split(',', limit = 2)
+            if (parts.size == 2 && parts[1].trim().startsWith("http") && add(parts[0].trim(), parts[1].trim())) n++
+        }
+        return n
     }
 }
 
 object Styles {
     private val osmCredit = "© OpenStreetMap contributors"
     private val nasa = "Imagery: NASA EOSDIS GIBS"
-    private fun gibs(layer: String, level: Int, ext: String, time: String = "") =
+    fun gibs(layer: String, level: Int, ext: String, time: String = "") =
         "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/$layer/default/$time/GoogleMapsCompatible_Level$level/{z}/{y}/{x}.$ext"
-    private fun tdt(layer: String) =
-        "https://{s}.tianditu.gov.cn/${layer}_w/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=$layer&STYLE=default&TILEMATRIXSET=w&FORMAT=tiles&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&tk={key}"
-    private val tdtSubs = listOf("t0", "t1", "t2", "t3", "t4", "t5", "t6", "t7")
 
-    val all: List<MapStyle> = listOf(
+    private fun s2(year: Int): String = if (year == 2016) "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg"
+        else "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-${year}_3857/default/g/{z}/{y}/{x}.jpg"
+    val s2Years = listOf(2016, 2018, 2019, 2020, 2021, 2022, 2023, 2024)
+    fun s2Source(year: Int) = UrlTiles("s2cloudless-$year", 0, 15, ".jpg", s2(year), emptyList(), "EOX")
+    fun s2Credit(year: Int) = "Sentinel-2 cloudless – https://s2maps.eu by EOX IT Services GmbH (Contains modified Copernicus Sentinel data $year)"
+
+    private val builtins: List<MapStyle> = listOf(
         // ---- open maps
         MapStyle("Standard", "OpenStreetMap", "Maps", UrlTiles("osm", 0, 19, ".png",
             "https://tile.openstreetmap.org/{z}/{x}/{y}.png", emptyList(), osmCredit), osmCredit),
@@ -97,9 +135,7 @@ object Styles {
             "https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png", listOf("a", "b"), "HOT"),
             "© OpenStreetMap contributors · Style: Humanitarian OSM Team, tiles by OpenStreetMap France"),
         // ---- open imagery
-        MapStyle("Sentinel-2 satellite", "Whole world, cloud-free, 10 m (2023)", "Satellite & imagery", UrlTiles("s2cloudless2023", 0, 15, ".jpg",
-            "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2023_3857/default/g/{z}/{y}/{x}.jpg", emptyList(), "EOX"),
-            "Sentinel-2 cloudless – https://s2maps.eu by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2023)"),
+        MapStyle("Sentinel-2 satellite", "Whole world, cloud-free, 10 m (2024)", "Satellite & imagery", s2Source(2024), s2Credit(2024)),
         MapStyle("USGS satellite (USA)", "Sharp aerial photos, United States only", "Satellite & imagery", UrlTiles("usgs-imagery", 0, 16, ".jpg",
             "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}", emptyList(), "USGS"),
             "USGS The National Map: Orthoimagery (public domain)"),
@@ -114,25 +150,23 @@ object Styles {
         MapStyle("NASA Earth at night", "City lights (VIIRS 2012)", "NASA", UrlTiles("nasa-lights", 0, 8, ".jpg",
             gibs("VIIRS_CityLights_2012", 8, "jpg"), emptyList(), nasa), "$nasa · VIIRS City Lights 2012"),
         MapStyle("NASA Black Marble", "Night lights 2016", "NASA", UrlTiles("nasa-blackmarble", 0, 8, ".png",
-            gibs("VIIRS_Black_Marble", 8, "png", "2016-01-01"), emptyList(), nasa), "$nasa · VIIRS Black Marble 2016"),
-        // ---- own key
-        MapStyle("Google Roadmap", "Google Maps", "With your own key", UrlTiles("google-roadmap", 0, 21, ".png", "google", emptyList(), "Google", "roadmap"), "Google Maps"),
-        MapStyle("Google Satellite", "Google satellite photos", "With your own key", UrlTiles("google-satellite", 0, 21, ".jpg", "google", emptyList(), "Google", "satellite"), "Google Maps"),
-        MapStyle("Google Hybrid", "Satellite with roads and names", "With your own key", UrlTiles("google-hybrid", 0, 21, ".jpg", "google", emptyList(), "Google", "hybrid"), "Google Maps"),
-        MapStyle("Google Terrain", "Hills and contours", "With your own key", UrlTiles("google-terrain", 0, 21, ".png", "google", emptyList(), "Google", "terrain"), "Google Maps"),
-        MapStyle("Esri World Imagery", "Sharp satellite photos of the world", "With your own key", UrlTiles("esri-imagery", 0, 19, ".jpg",
-            "https://ibasemaps-api.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}?token={key}", emptyList(), "Esri", keyName = "esri"),
-            "Powered by Esri · Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community"),
-        MapStyle("Tianditu satellite 天地图", "China's national map, satellite + names", "With your own key", UrlTiles("tdt-img", 1, 18, ".jpg",
-            tdt("img"), tdtSubs, "Tianditu", keyName = "tianditu"), "© 天地图 Tianditu",
-            labels = UrlTiles("tdt-cia", 1, 18, ".png", tdt("cia"), tdtSubs, "Tianditu", keyName = "tianditu")),
-        MapStyle("Tianditu map 天地图", "China's national vector map", "With your own key", UrlTiles("tdt-vec", 1, 18, ".png",
-            tdt("vec"), tdtSubs, "Tianditu", keyName = "tianditu"), "© 天地图 Tianditu",
-            labels = UrlTiles("tdt-cva", 1, 18, ".png", tdt("cva"), tdtSubs, "Tianditu", keyName = "tianditu")),
-        MapStyle("Tianditu terrain 天地图", "Shaded terrain", "With your own key", UrlTiles("tdt-ter", 1, 14, ".jpg",
-            tdt("ter"), tdtSubs, "Tianditu", keyName = "tianditu"), "© 天地图 Tianditu",
-            labels = UrlTiles("tdt-cta", 1, 14, ".png", tdt("cta"), tdtSubs, "Tianditu", keyName = "tianditu"))
+            gibs("VIIRS_Black_Marble", 8, "png", "2016-01-01"), emptyList(), nasa), "$nasa · VIIRS Black Marble 2016")
     )
+
+    private var cache: List<MapStyle>? = null
+    fun invalidate() { cache = null }
+
+    /** Built-in styles plus the person's own layers. */
+    val all: List<MapStyle> get() {
+        cache?.let { return it }
+        val l = builtins + Custom.list().mapIndexed { i, c ->
+            MapStyle(c.name, c.url.substringAfter("://").substringBefore('/'), "My layers",
+                UrlTiles("custom-" + Integer.toHexString(c.url.hashCode()), 0, c.maxZ, ".png", c.url,
+                    if (c.url.contains("{s}")) listOf("a", "b", "c") else emptyList(), c.name), c.name + " (your layer)")
+        }
+        cache = l
+        return l
+    }
 
     val overlays: List<MapOverlay> = listOf(
         MapOverlay("trails", "🥾 Hiking routes", UrlTiles("wmt-hiking", 0, 18, ".png",
@@ -140,57 +174,11 @@ object Styles {
         MapOverlay("rail", "🚆 Railways", UrlTiles("openrailwaymap", 0, 19, ".png",
             "https://tiles.openrailwaymap.org/standard/{z}/{x}/{y}.png", emptyList(), "OpenRailwayMap"), "Railways: OpenRailwayMap (CC-BY-SA)"),
         MapOverlay("relief", "⛰ Hill shading (NASA)", UrlTiles("nasa-aster-ov", 0, 12, ".jpg",
-            gibs("ASTER_GDEM_Greyscale_Shaded_Relief", 12, "jpg"), emptyList(), "NASA"), "Relief: NASA GIBS ASTER GDEM")
+            gibs("ASTER_GDEM_Greyscale_Shaded_Relief", 12, "jpg"), emptyList(), "NASA"), "Relief: NASA GIBS ASTER GDEM"),
+        MapOverlay("water", "💧 Surface water 1984–2021 (JRC)", UrlTiles("jrc-gsw", 0, 13, ".png",
+            "https://storage.googleapis.com/global-surface-water/tiles2021/occurrence/{z}/{x}/{y}.png", emptyList(), "JRC"),
+            "Water: EC JRC / Google Global Surface Water")
     )
-}
-
-/**
- * Google Maps layers through Google's official Map Tiles API (2D tiles), with the person's own API key.
- * A session token is made once per map type and reused until it expires (about two weeks).
- */
-object Google {
-    private val tokens = HashMap<String, String>()
-
-    fun token(type: String): String {
-        synchronized(tokens) { tokens[type]?.let { return it } }
-        val exp = Store.long("gx_$type", 0)
-        val t = Store.str("gs_$type")
-        if (t.isNotEmpty() && exp > System.currentTimeMillis() / 1000 + 3600 && Store.str("gk_$type") == Keys.get("google")) {
-            synchronized(tokens) { tokens[type] = t }
-            return t
-        }
-        return ""
-    }
-
-    /** Makes a session token if needed (network: call off the main thread). Returns an error text, or null when ready. */
-    fun ensure(type: String): String? {
-        if (!Keys.has("google")) return "No Google API key"
-        if (token(type).isNotEmpty()) return null
-        val body = org.json.JSONObject()
-        body.put("mapType", if (type == "hybrid") "satellite" else type)
-        body.put("language", Locale.getDefault().toLanguageTag())
-        body.put("region", Locale.getDefault().country.ifBlank { "NP" })
-        if (type == "hybrid" || type == "terrain") body.put("layerTypes", org.json.JSONArray().put("layerRoadmap"))
-        return try {
-            val o = org.json.JSONObject(Net.post("https://tile.googleapis.com/v1/createSession?key=" + Keys.get("google"), body.toString()))
-            val s = o.getString("session")
-            Store.setStr("gs_$type", s)
-            Store.setLong("gx_$type", o.optString("expiry", "0").toLongOrNull() ?: (System.currentTimeMillis() / 1000 + 86400))
-            Store.setStr("gk_$type", Keys.get("google"))
-            synchronized(tokens) { tokens[type] = s }
-            null
-        } catch (e: Exception) { e.message ?: "failed" }
-    }
-
-    fun forget() { synchronized(tokens) { tokens.clear() } }
-
-    /** Google's required copyright text for the area on screen. */
-    fun copyright(type: String, zoom: Int, n: Double, s: Double, e: Double, w: Double): String? = try {
-        val o = org.json.JSONObject(Net.get(String.format(Locale.US,
-            "https://tile.googleapis.com/tile/v1/viewport?session=%s&key=%s&zoom=%d&north=%.5f&south=%.5f&east=%.5f&west=%.5f",
-            token(type), Keys.get("google"), zoom, n, s, e, w)))
-        o.optString("copyright").ifBlank { null }
-    } catch (_: Exception) { null }
 }
 
 /** Blue "you are here" dot with accuracy circle and a heading cone, like Apple Maps. */

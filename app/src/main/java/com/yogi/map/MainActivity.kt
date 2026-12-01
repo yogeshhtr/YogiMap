@@ -145,17 +145,18 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
 
         const val T_GPS = 0
         const val T_COMPASS = 1
-        const val T_SURVEY = 2
-        const val T_PLACES = 3
-        const val T_TRACKS = 4
-        const val T_HEALTH = 5
-        const val T_TOOLS = 6
-        const val T_SETTINGS = 7
+        const val T_SAT = 2
+        const val T_SURVEY = 3
+        const val T_PLACES = 4
+        const val T_TRACKS = 5
+        const val T_HEALTH = 6
+        const val T_TOOLS = 7
+        const val T_SETTINGS = 8
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        Store.init(this); Db.init(this); Survey.init(this)
+        Store.init(this); Db.init(this); Survey.init(this); Dem.init(this)
         TrackService.recover()
         lm = getSystemService(LOCATION_SERVICE) as LocationManager
         sm = getSystemService(SENSOR_SERVICE) as SensorManager
@@ -177,7 +178,7 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
         else if (Build.VERSION.SDK_INT >= 23) window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
 
         buildUi()
-        tab = Store.int("tab2", 0).coerceIn(0, T_SETTINGS)
+        tab = Store.int("tab3", 0).coerceIn(0, T_SETTINGS)
         showTab(tab)
         handleIntent(intent)
 
@@ -254,10 +255,6 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
             if (e.action == MotionEvent.ACTION_MOVE && (follow || headingUp)) { follow = false; headingUp = false; drawLocBtn() }
             false
         }
-        map.addMapListener(object : org.osmdroid.events.MapListener {
-            override fun onScroll(event: org.osmdroid.events.ScrollEvent?): Boolean { updateGoogleCredit(); return false }
-            override fun onZoom(event: org.osmdroid.events.ZoomEvent?): Boolean { updateGoogleCredit(); return false }
-        })
         root.addView(map, FrameLayout.LayoutParams(MATCH, MATCH))
 
         events = MapEventsOverlay(object : MapEventsReceiver {
@@ -359,7 +356,7 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
         root.addView(sheet)
         setContentView(root)
 
-        applyStyle(Store.int("style", 0))
+        applyStyle(styleIndex())
         rebuildOverlays()
         layoutChrome()
         drawCredit()
@@ -391,7 +388,7 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
         root.post { setSheet(if (w && sheetState == 1) 2 else Store.int("sheet", 1), animate = false) }
     }
 
-    private val tabNames = listOf("📍 GPS", "🧭 Compass", "📐 Survey", "⭐ Places", "🥾 Tracks", "❤ Health", "🛠 Tools", "⚙")
+    private val tabNames = listOf("📍 GPS", "🧭 Compass", "🛰 Satellite", "📐 Survey", "⭐ Places", "🥾 Tracks", "❤ Health", "🛠 Tools", "⚙")
 
     private fun drawTabs() {
         tabRow.removeAllViews()
@@ -400,10 +397,11 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
 
     fun showTab(i: Int) {
         tab = i
-        Store.setInt("tab2", i)
+        Store.setInt("tab3", i)
         when (i) {
             T_GPS -> gpsPanel()
             T_COMPASS -> compassPanel()
+            T_SAT -> satellitePanel()
             T_SURVEY -> surveyPanel()
             T_PLACES -> placesPanel()
             T_TRACKS -> tracksPanel()
@@ -467,47 +465,47 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
     fun showCrosshair(on: Boolean) { crosshair.visibility = if (on) View.VISIBLE else View.GONE }
 
     // ------------------------------------------------------------------ map layers
-    fun styleIndex() = Store.int("style", 0).coerceIn(0, Styles.all.size - 1)
-
-    fun applyStyle(i: Int) {
-        val idx = i.coerceIn(0, Styles.all.size - 1)
-        val s = Styles.all[idx]
-        val keyName = s.needsKey
-        if (keyName != null && !Keys.has(keyName)) {
-            if (::credit.isInitialized && styleIndex() != idx) keyDialog(keyName, idx) else if (idx != 0) applyStyle(0)
-            return
-        }
-        val g = s.source.google
-        if (g != null && Google.token(g).isEmpty()) {
-            if (styleIndex() != idx) toast("Connecting to Google…") else applyStyleNow(0)
-            bg {
-                val err = Google.ensure(g)
-                ui { if (err == null) applyStyleNow(idx) else { toast("Google: $err"); if (styleIndex() == idx) applyStyleNow(0) } }
-            }
-            return
-        }
-        applyStyleNow(idx)
+    /** The chosen base map, remembered by name so the person's own layers keep their place. */
+    fun styleIndex(): Int {
+        val all = Styles.all
+        val byName = all.indexOfFirst { it.title == Store.str("styleName") }
+        return if (byName >= 0) byName else 0
     }
 
-    private fun applyStyleNow(idx: Int) {
-        val s = Styles.all[idx]
-        Store.setInt("style", idx)
+    fun applyStyle(i: Int) {
+        val all = Styles.all
+        val idx = i.coerceIn(0, all.size - 1)
+        val s = all[idx]
+        Store.setStr("styleName", s.title)
         map.setTileSource(s.source)
         map.setMaxZoomLevel(maxOf(s.source.maximumZoomLevel.toDouble(), 19.0))
         labelOverlay?.onDetach(map)
         labelOverlay = s.labels?.let { makeTiles(it, false) }
-        googleCopy = ""
         rebuildOverlays()
-        drawCredit(); updateGoogleCredit()
+        drawCredit()
     }
 
-    private fun makeTiles(src: UrlTiles, faint: Boolean): TilesOverlay {
+    // ---- satellite overlay (Satellite tab): one layer on top of the base map
+    private var satOverlay: TilesOverlay? = null
+    private var satCredit = ""
+
+    fun setSatLayer(src: UrlTiles?, credit: String, alpha: Float = 1f) {
+        satOverlay?.onDetach(map)
+        satOverlay = src?.let { makeTiles(it, false, alpha) }
+        satCredit = if (src == null) "" else credit
+        rebuildOverlays(); drawCredit()
+    }
+
+    fun hasSatLayer() = satOverlay != null
+
+    private fun makeTiles(src: UrlTiles, faint: Boolean, alpha: Float = 1f): TilesOverlay {
         val tp = MapTileProviderBasic(applicationContext, src)
+        val a = if (faint) 0.35f else alpha
         return TilesOverlay(tp, this).apply {
             setLoadingBackgroundColor(Color.TRANSPARENT)
             setLoadingLineColor(Color.TRANSPARENT)
-            if (faint) setColorFilter(ColorMatrixColorFilter(ColorMatrix(floatArrayOf(
-                1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 0.35f, 0f))))
+            if (a < 0.99f) setColorFilter(ColorMatrixColorFilter(ColorMatrix(floatArrayOf(
+                1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, a, 0f))))
         }
     }
 
@@ -521,30 +519,10 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
         rebuildOverlays(); drawCredit()
     }
 
-    private var googleCopy = ""
-    private var copyJob: Runnable? = null
-
-    /** Google needs its copyright for the area on screen; asked again (gently) after the map moves. */
-    fun updateGoogleCredit() {
-        if (!::credit.isInitialized) return
-        val g = Styles.all[styleIndex()].source.google ?: return
-        copyJob?.let { h.removeCallbacks(it) }
-        val r = Runnable {
-            val bb = map.boundingBox
-            val z = map.zoomLevelDouble.toInt()
-            bg {
-                val c = Google.copyright(g, z, bb.latNorth, bb.latSouth, bb.lonEast, bb.lonWest)
-                if (c != null) ui { googleCopy = c; drawCredit() }
-            }
-        }
-        copyJob = r
-        h.postDelayed(r, 1500)
-    }
-
     private fun drawCredit() {
         if (!::credit.isInitialized) return
-        val st = Styles.all[styleIndex()]
-        var s = if (st.source.google != null) "Google Maps" + (if (googleCopy.isNotBlank()) " · $googleCopy" else "") else st.credit
+        var s = Styles.all[styleIndex()].credit
+        if (satCredit.isNotBlank()) s += " · " + satCredit
         for (o in Styles.overlays) if (tileOverlays.containsKey(o.id)) s += " · " + o.credit
         credit.text = s
     }
@@ -553,14 +531,18 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
         val o = map.overlays
         o.clear()
         o.add(events)
+        satOverlay?.let { o.add(it) }
         o.addAll(tileOverlays.values)
         labelOverlay?.let { o.add(it) }
+        temp["analysis"]?.let { o.addAll(it) }
         o.addAll(trackLines)
         liveLine?.let { o.add(it) }
         temp["route"]?.let { o.addAll(it) }
         temp["measure"]?.let { o.addAll(it) }
         o.add(surveyOverlay)
         o.addAll(pointMarkers)
+        temp["hazards"]?.let { o.addAll(it) }
+        temp["iss"]?.let { o.addAll(it) }
         temp["search"]?.let { o.addAll(it) }
         temp["pin"]?.let { o.addAll(it) }
         o.add(me)
@@ -889,7 +871,11 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
         } catch (e: Exception) { toast("Could not share: ${e.message}") }
     }
 
-    fun importFile() {
+    /** What the next picked file is for: "data" (GPX/KML/CSV) or "layers" (QGIS XYZ connections). */
+    var importKind = "data"
+
+    fun importFile(kind: String = "data") {
+        importKind = kind
         try {
             @Suppress("DEPRECATION")
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), RES_IMPORT)
@@ -942,6 +928,7 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
                 bg {
                     val res = try {
                         val txt = contentResolver.openInputStream(u)?.use { s -> s.bufferedReader().readText() } ?: ""
+                        if (importKind == "layers") { val n = Custom.import(txt); ui { toast(if (n > 0) "Added $n map layers" else "No XYZ layers found in that file"); if (n > 0) layersPanel() }; return@bg }
                         Files.parse(txt)
                     } catch (e: Exception) { null }
                     ui { finishImport(res) }

@@ -108,7 +108,7 @@ fun MainActivity.showPoint(lat: Double, lon: Double, title: String, saved: Pt? =
         if (Geo.showMutm(lat, lon)) k.addView(kv("Nepal MUTM", Geo.mutm(lat, lon)).first)
         k.addView(kv("Plus code", Geo.plusCode(lat, lon)).first)
         if (saved != null && !saved.alt.isNaN()) k.addView(kv("GPS height", String.format(Locale.US, "%.0f m", saved.alt)).first)
-        val (er, ev) = kv("Ground height", "checking…")
+        val (er, ev) = kv("Ground (terrain model)", "checking…")
         k.addView(er)
         b.addView(k)
 
@@ -116,6 +116,8 @@ fun MainActivity.showPoint(lat: Double, lon: Double, title: String, saved: Pt? =
         a.addView(buttons(
             (if (saved == null) "⭐ Save" else "✎ Edit") to { editPoint(saved, lat, lon, saved?.alt ?: Double.NaN) },
             "🧭 Route" to { routePanel(lat, lon, saved?.name ?: title) }))
+        a.addView(buttons("💧 Catchment here" to { catchmentPanel(lat, lon) }, "🌦 Weather" to { weatherPanel(lat, lon) }).lin(t = dp(6)))
+        a.addView(buttons("🌊 River flow" to { riverPanel(lat, lon) }, "🌍 3D here" to { openEarth(lat, lon, 14.0) }).lin(t = dp(6)))
         a.addView(buttons(
             "📋 Copy" to { copy(Geo.describe(saved?.name ?: "", lat, lon, saved?.alt?.takeIf { !it.isNaN() })) },
             "↗ Share" to { shareText(Geo.describe(saved?.name ?: "", lat, lon, saved?.alt?.takeIf { !it.isNaN() })) }).lin(t = dp(6)))
@@ -134,8 +136,7 @@ fun MainActivity.showPoint(lat: Double, lon: Double, title: String, saved: Pt? =
         bg {
             val s = try { Net.reverse(lat, lon) } catch (_: Exception) { null }
             ui { addr.text = s ?: "Address not available (offline?)" }
-            val e = Net.elevation(lat, lon)
-            ui { ev.text = if (e == null) "not available (offline?)" else String.format(Locale.US, "%.0f m above sea", e) }
+            ui { terrainLine(lat, lon) { t -> ev.text = t } }
         }
     }
 }
@@ -253,7 +254,6 @@ fun MainActivity.layersPanel() {
                 b.addView(label(group.uppercase(java.util.Locale.US), 13f, C.SUB, true).lin(l = dp(18), t = dp(10), b = dp(4)))
             }
             val sel = i == styleIndex()
-            val need = s.needsKey
             val row = hbox().apply {
                 background = ripple(if (sel) 0xFFE5F0FF.toInt() else C.CARD, 12f)
                 setPadding(dp(14), dp(10), dp(14), dp(10))
@@ -261,7 +261,14 @@ fun MainActivity.layersPanel() {
                 v.addView(label((if (sel) "✓ " else "") + s.title, 17f, if (sel) C.ACCENT else C.TEXT, true))
                 v.addView(label(s.about, 14f, C.SUB))
                 addView(v.lin(0, WRAP, 1f))
-                if (need != null) addView(label(if (Keys.has(need)) "🔑" else "🔒", 18f))
+                if (s.group == "My layers") addView(label("✕", 18f, C.SUB, true).apply {
+                    setPadding(dp(10), dp(4), dp(4), dp(4))
+                    setOnClickListener {
+                        android.app.AlertDialog.Builder(this@layersPanel).setTitle("Remove \"${s.title}\"?")
+                            .setPositiveButton("Remove") { _, _ -> if (i == styleIndex()) applyStyle(0); Custom.remove(s.title); applyStyle(styleIndex()); layersPanel() }
+                            .setNegativeButton("Cancel", null).show()
+                    }
+                })
                 setOnClickListener { applyStyle(i); layersPanel() }
             }
             b.addView(row.lin(l = dp(12), r = dp(12), b = dp(6)))
@@ -280,11 +287,16 @@ fun MainActivity.layersPanel() {
         toggle("⭐ My places", Store.bool("showPts", true)) { Store.setBool("showPts", it); refreshPoints() }
         toggle("🔄 Turn map with two fingers", Store.bool("rotate", true)) { Store.setBool("rotate", it); restartRotate(it) }
         b.addView(c)
+        val ec = card()
+        ec.addView(label("3D EARTH", 13f, C.SUB, true))
+        ec.addView(label("A turning globe with real mountains in 3D, satellite pictures and your survey — like Google Earth, from open data.", 14f, C.SUB).lin(t = dp(4)))
+        ec.addView(button("🌍 Open 3D Earth here") { openEarth() }.lin(t = dp(8)))
+        b.addView(ec)
         val kc = card()
-        kc.addView(label("YOUR OWN KEYS", 13f, C.SUB, true))
-        kc.addView(label("Google, Esri and Tianditu maps are shown through their official services with your own free key. Keys stay on this phone.", 14f, C.SUB).lin(t = dp(4)))
-        for (pv in Keys.providers) kc.addView(buttons((if (Keys.has(pv)) "🔑 " else "＋ ") + Keys.title(pv) to { keyDialog(pv, -1) }).lin(t = dp(6)))
-        kc.addView(label("Not included: Baidu and Gaode (AMap) maps. They use a Chinese shifted coordinate system (GCJ-02/BD-09) that puts GPS points 100–700 m off, so survey work would be wrong. Tianditu has no shift.", 12f, C.SUB).lin(t = dp(8)))
+        kc.addView(label("MY LAYERS (LIKE QGIS QUICKMAPSERVICES)", 13f, C.SUB, true))
+        kc.addView(label("Add any XYZ tile layer you use in QGIS: paste its URL, or import the file from QGIS → Browser → XYZ Tiles → right-click → Save Connections.", 14f, C.SUB).lin(t = dp(4)))
+        kc.addView(buttons("＋ Add XYZ URL" to { addLayerDialog() }, "📥 Import from QGIS" to { importFile("layers") }).lin(t = dp(8)))
+        kc.addView(label("You are responsible for following the terms of layers you add yourself. Some providers (e.g. Google, Bing) do not allow their tiles in other apps.", 12f, C.SUB).lin(t = dp(8)))
         b.addView(kc)
     }
 }
@@ -294,26 +306,22 @@ fun MainActivity.restartRotate(on: Boolean) {
     if (!on) { map.mapOrientation = 0f; map.invalidate() }
 }
 
-/** Asks for the person's own API key for Google, Esri or Tianditu (kept only on this phone). */
-fun MainActivity.keyDialog(provider: String, styleAfter: Int) {
+/** Add an XYZ tile layer by URL, as in QGIS "XYZ Tiles". */
+fun MainActivity.addLayerDialog() {
     val col = vbox().apply { setPadding(dp(20), dp(8), dp(20), dp(8)) }
-    col.addView(label(Keys.howTo(provider) + "\n\nThe key stays only on this phone.", 14f, C.SUB))
-    val f = field("API key", Keys.get(provider))
-    col.addView(f.lin(t = dp(10)))
-    col.addView(button("Open sign-up page", C.CARD2, C.ACCENT) {
-        try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Keys.signupUrl(provider)))) } catch (_: Exception) {}
-    }.lin(t = dp(8)))
-    android.app.AlertDialog.Builder(this).setTitle(Keys.title(provider))
+    val name = field("Name, e.g. My survey basemap")
+    val url = field("https://…/{z}/{x}/{y}.png")
+    val maxz = field("Max zoom (default 19)", "19")
+    maxz.inputType = android.text.InputType.TYPE_CLASS_NUMBER
+    col.addView(name); col.addView(url.lin(t = dp(8))); col.addView(maxz.lin(t = dp(8)))
+    col.addView(label("Supported: {z} {x} {y}, {-y} for TMS, {q} for quadkey, {s} for a/b/c sub-domains.", 13f, C.SUB).lin(t = dp(8)))
+    android.app.AlertDialog.Builder(this).setTitle("Add map layer")
         .setView(android.widget.ScrollView(this).apply { addView(col) })
-        .setPositiveButton("Save") { _, _ ->
-            Keys.set(provider, f.text.toString())
-            if (provider == "google") Google.forget()
-            val cur = Styles.all[styleIndex()]
-            if (!Keys.has(provider)) { toast("Key removed"); if (cur.needsKey == provider) applyStyle(0) }
-            else {
-                val target = if (styleAfter >= 0) styleAfter else Styles.all.indexOfFirst { it.needsKey == provider }
-                if (target >= 0) applyStyle(target)
-            }
+        .setPositiveButton("Add") { _, _ ->
+            val n = name.text.toString().trim().ifBlank { "My layer" }
+            if (Custom.add(n, url.text.toString(), maxz.text.toString().toIntOrNull() ?: 19)) {
+                applyStyle(Styles.all.indexOfFirst { it.title == n }); toast("Added")
+            } else toast("The URL must start with http and contain {z}")
             if (back != null) layersPanel()
         }
         .setNegativeButton("Cancel", null).show()
@@ -416,9 +424,16 @@ fun MainActivity.toolsPanel(): Unit = panel("Tools") { b ->
     tool("🧮", "Unit converter", "Length, area (ropani, bigha), angle, slope") { unitsPanel() }
     tool("🎯", "Go to coordinates", "Decimal degrees or UTM") { gotoPanel() }
     tool("🚗", "Route", "Long-press a place, then tap Route") { toast("Long-press the place you want to go to, then tap 🧭 Route") }
-    tool("🗺", "Map styles", "OSM, topo, satellite, NASA, Google, Esri, Tianditu") { layersPanel() }
+    tool("🗺", "Map styles", "OSM, topo, satellite, NASA, your own QGIS layers") { layersPanel() }
+    tool("🌍", "3D Earth", "Globe with 3D mountains and satellite pictures") { openEarth() }
+    tool("🛰", "Satellite data", "Daily images, floods, NDVI, weather, river flow, catchments") { showTab(MainActivity.T_SAT) }
     tool("📥", "Import GPX / KML / CSV", "Places and tracks from other apps") { importFile() }
     tool("📤", "Export for GIS / AutoCAD", "Shapefile, DXF, GeoJSON, KML, CSV") { exportDialog() }
+    tool("🌏", "Open in Google Earth app", "Your survey, places and tracks as KML") { openInGoogleEarth() }
+    tool("💧", "Catchment (watershed)", "Area draining to the map centre, Tc, export") { val c = map.mapCenter; catchmentPanel(c.latitude, c.longitude) }
+    tool("🏞", "Volume / reservoir capacity", "Cut/fill and area–capacity curve of a survey area") { volumePanel() }
+    tool("👁", "Line of sight / radio link", "Visibility over terrain with Fresnel zone") { losPanel() }
+    tool("📈", "Elevation profile", "Along a line, track or measurement") { profileChooser() }
     tool("🌍", "Open this view in another app", "Google Maps, Google Earth, Maps.me…") {
         val c = map.mapCenter
         try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Geo.geoUri(c.latitude, c.longitude) + "&z=" + map.zoomLevelDouble.toInt()))) }
@@ -497,6 +512,7 @@ fun MainActivity.measurePanel() {
                     refreshTracks(); toast("Saved under Tracks")
                 }
             }).lin(t = dp(10)))
+        c.addView(buttons("📈 Elevation profile" to { if (measurePts.size < 2) toast("Add at least 2 points") else { val pts = measurePts.map { doubleArrayOf(it.latitude, it.longitude) }; profilePanel("measured line", pts) } }).lin(t = dp(6)))
         c.addView(label("Pinch to zoom in for more exact points. With 3 or more points the area inside is shown.", 13f, C.SUB).lin(t = dp(8)))
         b.addView(c)
         measureChanged = {
@@ -570,8 +586,6 @@ fun MainActivity.settingsPanel(): Unit = panel("Settings") { b ->
         ui { used.text = "Saved map pictures: " + size(n) }
     }
 
-    val k = section("MAP KEYS")
-    for (pv in Keys.providers) k.addView(buttons((if (Keys.has(pv)) "🔑 " else "＋ ") + Keys.title(pv) to { keyDialog(pv, -1) }).lin(t = dp(6)))
 
     val d = section("YOUR DATA")
     d.addView(label("${Survey.features.size} survey features · ${Db.points.size} places · ${Db.tracks.size} tracks. Everything stays on this phone.", 15f).lin(t = dp(4)))
@@ -589,7 +603,10 @@ fun MainActivity.settingsPanel(): Unit = panel("Settings") { b ->
         "• Search: Nominatim / OpenStreetMap\n" +
         "• Ground height: OpenTopoData, Open-Elevation\n" +
         "• Routes: FOSSGIS OSRM demo servers\n" +
-        "• With your own key: Google Map Tiles API, Esri ArcGIS Location Platform, Tianditu\n" +
+        "• Satellite data: NASA GIBS / EONET, JRC Global Surface Water, USGS earthquakes\n" +
+        "• Weather, river flow, air quality, rainfall: Open-Meteo (CC BY 4.0), GloFAS / Copernicus\n" +
+        "• Terrain (3D and analysis): AWS Terrain Tiles (Mapzen; SRTM, GMTED, ETOPO1 and others)\n" +
+        "• 3D Earth: MapLibre GL JS (BSD)\n" +
         "• Map engine: osmdroid (Apache 2.0)", 13f, C.SUB).lin(t = dp(4)))
     a.addView(label("Yogi Map " + try { packageManager.getPackageInfo(packageName, 0).versionName } catch (_: Exception) { "" }, 13f, C.SUB).apply { gravity = Gravity.END }.lin(t = dp(6)))
 }

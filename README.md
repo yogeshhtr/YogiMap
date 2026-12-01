@@ -8,11 +8,23 @@ A clean, open map and field-survey app for Android, in the spirit of Apple Maps 
   - *Open:* OpenStreetMap, OpenTopoMap (contours), CyclOSM, Humanitarian.
   - *Imagery:* Sentinel-2 cloudless 2023 (whole world, 10 m), USGS aerial photos and topo maps (USA).
   - *NASA:* Blue Marble, ASTER 30 m terrain relief, Earth at night (2012), Black Marble (2016).
-  - *With your own free key:* Google Roadmap, Satellite, Hybrid and Terrain (official Map Tiles API); Esri World Imagery (ArcGIS Location Platform); Tianditu 天地图 satellite, map and terrain with names.
-  - *Overlays on top of any map:* hiking routes, railways, NASA hill shading.
+  - *My layers (like QGIS QuickMapServices):* add any XYZ tile URL, or import your QGIS “XYZ Tiles” connections file.
+  - *Overlays on top of any map:* hiking routes, railways, NASA hill shading, surface water 1984–2021 (JRC).
 - **Offline:** every map area you look at is kept on the phone (up to 200 MB to 2 GB).
 - **GPS info:** latitude and longitude in decimal and DMS, UTM, plus code, altitude (above sea level on Android 14+), accuracy, speed, heading, and satellites used/in view for each system.
 - **Compass:** a large dial with true or magnetic north, the local declination, a back bearing, mils, a sensor-accuracy and calibration hint, and a "hold reading" button. It can point to a target (any place, survey point or the map centre) and show the distance to it. The map can also turn with you: tap ➤ twice for heading-up.
+- **🌍 3D Earth (like Google Earth, from open data):** a turning globe with real 3D mountains (AWS Terrain Tiles) and Sentinel-2 satellite pictures, OSM or topo maps, height exaggeration, tilt and rotate, with your survey and places shown on it. It is powered by the open-source MapLibre engine. **Open in Google Earth app** sends your survey, places and tracks to the real Google Earth app as KML.
+- **🛰 Satellite tab:**
+  - *Live NASA layers on any map, with a date picker:* daily true-colour pictures (MODIS Terra, VIIRS NOAA-20), flood water (3-day), water seen through clouds by Sentinel-1 radar (NASA OPERA, 30 m), vegetation health (NDVI), snow cover, ground temperature, haze/smoke/dust, land cover, built-up areas, population density, night lights, and JRC surface-water history.
+  - *Compare years:* Sentinel-2 cloud-free pictures for 2016–2024, plus **change detection**, which marks lost vegetation, new vegetation and other changes such as buildings, roads, landslides and rivers.
+  - *Data for a place:* weather and 7-day forecast, **river-flow forecast (GloFAS)**, rainfall for the last 12 months (ERA5), air quality (CAMS), and sun position, sunrise and sunset.
+  - *Hazards and space:* earthquakes (USGS, live), natural events (NASA EONET: fires, storms, floods, volcanoes, landslides), and the live position of the ISS.
+- **Terrain analysis (30 m elevation model, on the phone):**
+  - Ground height, slope and aspect for any point.
+  - Elevation profiles of lines, tracks and measurements.
+  - **Catchment/watershed delineation:** priority-flood depression filling, then D8 flow. It gives the area, outlet, mean slope, longest flow path and Kirpich time of concentration, and the boundary can be saved as a survey area for SHP/DXF.
+  - **Volume/reservoir capacity:** cut/fill to a design level and an area–capacity curve.
+  - **Line of sight/radio link:** Earth's curvature (k = 4/3) and the 60 % Fresnel zone.
 - **Survey (like SW Maps):**
   - Collect **points, lines and areas** into your own layers, each with a colour. Every feature has a name or ID (P001, L001…), a code, notes and a photo.
   - **GPS point averaging:** stand still for 5, 15, 30 or 60 s, or until you stop. Each reading is weighted by its accuracy and poor ones are dropped. It shows the accuracy of the average and the spread of the readings, and takes off a pole/antenna height.
@@ -46,18 +58,20 @@ A clean, open map and field-survey app for Android, in the spirit of Apple Maps 
 | NASA | NASA EOSDIS GIBS | free, with credit |
 | USGS | The National Map | public domain (USA only) |
 | Hiking / railways | waymarkedtrails.org, OpenRailwayMap (CC-BY-SA) | |
-| Google | Google Maps Platform **Map Tiles API** | your own key; Google gives a free monthly amount (billing account needed) |
-| Esri | ArcGIS Location Platform basemaps | your own free key |
-| Tianditu 天地图 | National Platform for Common Geospatial Information Services, China | your own free key; CGCS2000 ≈ WGS84, no offset |
+| NASA satellite layers and events | NASA EOSDIS GIBS, NASA EONET | open, credit NASA |
+| Water history | EC JRC / Google Global Surface Water | open, with credit |
+| Terrain (3D and analysis) | AWS Terrain Tiles (Mapzen: SRTM, GMTED2010, ETOPO1 and others) | open, with credit |
+| Weather, river flow, rainfall, air | Open-Meteo (CC BY 4.0): national models, GloFAS (Copernicus), ERA5, CAMS | free for non-commercial use |
+| Earthquakes | USGS | public domain |
+| ISS | wheretheiss.at | free |
+| 3D engine | MapLibre GL JS (BSD-3), loaded from unpkg | needs internet the first time |
 | Search, height, routes | Nominatim, OpenTopoData / Open-Elevation, FOSSGIS OSRM demo servers | used gently (1 request a second) |
 
-**Not included, on purpose:**
-- The unofficial Google tile links some QGIS plugins use, because Google's terms forbid them.
-- Baidu and Gaode (AMap) maps, because they use China's shifted coordinates (GCJ-02/BD-09), which put GPS points 100–700 m off. That's not acceptable for surveying.
+**Not included, on purpose:** the unofficial Google, Bing and Esri tile links that QGIS plugins such as QuickMapServices use. Those providers' terms don't allow it, so they aren't built in. You can still add any XYZ layer yourself (or import your QGIS connections), at your own responsibility. Google Earth itself can't be embedded in other apps; use **3D Earth** or **Open in Google Earth app** instead. Baidu and Gaode (AMap) use shifted Chinese coordinates (GCJ-02/BD-09), which would put survey points 100–700 m off.
 
 ## Accuracy notes
 
-Phone GPS is usually ±2–5 m in open sky; heights are less accurate than positions. For the best results:
+Satellite-derived data has limits: the 30 m elevation model is about ±10–16 m vertically, GloFAS river flow is on a 5 km grid, and ERA5 rainfall is on a 25 km grid. They are good for planning and feasibility, not for final design. Phone GPS is usually ±2–5 m in open sky; heights are less accurate than positions. For the best results:
 - let the GPS settle outdoors for a minute;
 - average 30–60 s per point;
 - set the pole height;

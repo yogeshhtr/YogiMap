@@ -248,6 +248,7 @@ fun MainActivity.surveyPanel(): Unit = panel("Survey") { b ->
         color = C.ACCENT, textColor = 0xFFFFFFFF.toInt()).lin(t = dp(8)))
     top.addView(buttons("〰 Line" to { capturePanel(1) }, "⬠ Area" to { capturePanel(2) }).lin(t = dp(6)))
     top.addView(buttons("📤 Export" to { exportDialog() }, "🗂 Layers" to { layersEditPanel() }).lin(t = dp(6)))
+    top.addView(buttons("🌍 3D Earth" to { openEarth() }, "🌏 Google Earth app" to { openInGoogleEarth() }).lin(t = dp(6)))
     b.addView(top)
 
     val st = card()

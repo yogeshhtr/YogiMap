@@ -52,6 +52,17 @@ object Net {
         } finally { c.disconnect() }
     }
 
+    /** Raw bytes (map tiles, terrain tiles). */
+    fun bytes(url: String, timeoutMs: Int = 20000): ByteArray {
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.connectTimeout = timeoutMs; c.readTimeout = timeoutMs
+        c.setRequestProperty("User-Agent", UA)
+        try {
+            if (c.responseCode !in 200..299) throw RuntimeException("HTTP ${c.responseCode}")
+            return c.inputStream.use { it.readBytes() }
+        } finally { c.disconnect() }
+    }
+
     private val gates = HashMap<String, Long>()
     /** Waits so that one service gets at most one request a second. */
     private fun gate(name: String) {
