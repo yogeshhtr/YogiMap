@@ -198,7 +198,7 @@ fun MainActivity.searchPanel(initial: String) {
         if (hasTemp("search")) b.addView(buttons("Clear results from map" to { setTemp("search", null); res.removeAllViews() }).lin(l = dp(12), r = dp(12), b = dp(6)))
         b.addView(res)
         f.requestFocus()
-        f.postDelayed({ (getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(f, 0) }, 200)
+        f.postDelayed({ (getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(f, InputMethodManager.SHOW_IMPLICIT) }, 200)
         if (initial.isNotEmpty()) run()
     }
 }

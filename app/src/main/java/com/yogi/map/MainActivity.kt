@@ -364,6 +364,11 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
         sheet.addView(scroll, LinearLayout.LayoutParams(MATCH, 0, 1f))
         root.addView(sheet)
         setContentView(root)
+        // when the keyboard opens or closes the screen height changes: refit the panel so the
+        // text box being typed in stays visible above the keyboard
+        root.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            if (oldBottom != 0 && bottom - top != oldBottom - oldTop) root.post { setSheet(sheetState, animate = false) }
+        }
 
         applyStyle(styleIndex())
         rebuildOverlays()
@@ -457,8 +462,10 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
         sheetState = state.coerceIn(0, 2)
         Store.setInt("sheet", sheetState)
         val hh = root.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
-        val target = if (wide()) { if (sheetState == 0) dp(118) else hh - dp(84) }
-            else when (sheetState) { 0 -> dp(150); 1 -> (hh * 0.46).toInt(); else -> (hh * 0.9).toInt() }
+        val keyboard = isKeyboardUp()
+        val target = (if (wide()) { if (sheetState == 0 && !keyboard) dp(118) else hh - dp(84) }
+            else if (keyboard) hh - dp(8)   // typing: use all the room above the keyboard
+            else when (sheetState) { 0 -> dp(150); 1 -> (hh * 0.46).toInt(); else -> (hh * 0.9).toInt() }).coerceAtMost(hh - dp(4))
         sheetAnim?.cancel()
         val from = sheet.layoutParams.height
         if (!animate || from <= 0 || from == target) { sheetHeight(target); return }
@@ -467,6 +474,14 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
             addUpdateListener { sheetHeight(it.animatedValue as Int) }
             start()
         }
+    }
+
+    /** True while the on-screen keyboard takes part of the screen. */
+    private fun isKeyboardUp(): Boolean {
+        val r = android.graphics.Rect()
+        root.getWindowVisibleDisplayFrame(r)
+        val full = root.rootView.height
+        return full > 0 && full - r.bottom > full * 0.15
     }
 
     /** Make sure the sheet is open enough to read. */
