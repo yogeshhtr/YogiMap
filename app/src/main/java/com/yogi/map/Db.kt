@@ -192,14 +192,39 @@ object Stats {
 object Health {
     private fun all(): JSONObject = Store.obj("health")
 
+    // Steps and metres are added up in memory and written to storage at most every 30 s (and when the app pauses).
+    private var pendSteps = 0L
+    private var pendWalk = 0.0
+    private var pendDay = ""
+    private var lastFlush = 0L
+    private var stepLast = Long.MIN_VALUE
+
     fun day(key: String): Pair<Long, Double> {
-        val o = all().optJSONObject(key) ?: return 0L to 0.0
-        return o.optLong("s") to o.optDouble("w", 0.0)
+        val o = all().optJSONObject(key)
+        var s = o?.optLong("s") ?: 0L
+        var w = o?.optDouble("w", 0.0) ?: 0.0
+        synchronized(this) { if (key == pendDay) { s += pendSteps; w += pendWalk } }
+        return s to w
     }
 
-    private fun bump(steps: Long, walkM: Double) {
-        val a = all()
+    @Synchronized private fun add(steps: Long, walkM: Double) {
         val k = dayKey()
+        if (pendDay.isNotEmpty() && pendDay != k) flush()
+        pendDay = k; pendSteps += steps; pendWalk += walkM
+        if (System.currentTimeMillis() - lastFlush > 30_000) flush()
+    }
+
+    /** Writes what was added up. Cheap when nothing is pending. */
+    @Synchronized fun flush() {
+        lastFlush = System.currentTimeMillis()
+        if (stepLast != Long.MIN_VALUE) Store.setLong("step_last", stepLast)
+        if (pendSteps == 0L && pendWalk == 0.0) return
+        bump(pendDay.ifEmpty { dayKey() }, pendSteps, pendWalk)
+        pendSteps = 0; pendWalk = 0.0
+    }
+
+    private fun bump(k: String, steps: Long, walkM: Double) {
+        val a = all()
         val o = a.optJSONObject(k) ?: JSONObject()
         o.put("s", o.optLong("s") + steps)
         o.put("w", o.optDouble("w", 0.0) + walkM)
@@ -212,15 +237,15 @@ object Health {
         Store.setObj("health", a)
     }
 
-    fun addWalk(m: Double) { if (m > 0) bump(0, m) }
+    fun addWalk(m: Double) { if (m > 0) add(0, m) }
 
     /** Called with the step counter's total since the phone started. */
-    fun onStepCounter(total: Long) {
-        val last = Store.long("step_last", -1)
-        Store.setLong("step_last", total)
-        if (last < 0) return                     // first reading: only remember it
-        val delta = if (total >= last) total - last else total  // phone was restarted
-        if (delta in 1..100_000) bump(delta, 0.0)
+    @Synchronized fun onStepCounter(total: Long) {
+        val last = if (stepLast != Long.MIN_VALUE) stepLast else Store.long("step_last", -1)
+        stepLast = total
+        if (last < 0) { Store.setLong("step_last", total); return }   // first reading: only remember it
+        val delta = if (total >= last) total - last else total         // phone was restarted
+        if (delta in 1..100_000) add(delta, 0.0)
     }
 
     val strideM: Double get() = Store.int("stride", 70) / 100.0

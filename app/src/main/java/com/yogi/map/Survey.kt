@@ -172,6 +172,7 @@ class SurveyOverlay(private val act: MainActivity) : Overlay() {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val t = Paint(Paint.ANTI_ALIAS_FLAG)
     private val path = Path()
+    private val gp = GeoPoint(0.0, 0.0)
     var draft: Feature? = null
 
     override fun draw(c: Canvas, map: MapView, shadow: Boolean) {
@@ -181,19 +182,25 @@ class SurveyOverlay(private val act: MainActivity) : Overlay() {
         val labels = Store.bool("labels", true) && map.zoomLevelDouble >= 15
         t.textSize = 12 * d * textScale; t.isFakeBoldText = true
         val list = if (draft != null) Survey.features + draft!! else Survey.features
+        val bb = map.boundingBox
+        val padLat = (bb.latNorth - bb.latSouth) * 0.1; val padLon = (bb.lonEast - bb.lonWest) * 0.1
         for (f in list) {
             if (f.pts.isEmpty()) continue
+            // skip features completely outside the screen
+            var n = -90.0; var s = 90.0; var e = -180.0; var w = 180.0
+            for (q in f.pts) { if (q.lat > n) n = q.lat; if (q.lat < s) s = q.lat; if (q.lon > e) e = q.lon; if (q.lon < w) w = q.lon }
+            if (s > bb.latNorth + padLat || n < bb.latSouth - padLat || w > bb.lonEast + padLon || e < bb.lonWest - padLon) continue
             val col = if (f === draft) C.ORANGE else Survey.color(f)
             var lx = 0f; var ly = 0f
             if (f.type == 0 || f.pts.size == 1) {
-                pj.toPixels(GeoPoint(f.pts[0].lat, f.pts[0].lon), pt)
+                gp.setCoords(f.pts[0].lat, f.pts[0].lon); pj.toPixels(gp, pt)
                 p.style = Paint.Style.FILL; p.color = 0xFFFFFFFF.toInt(); c.drawCircle(pt.x.toFloat(), pt.y.toFloat(), 7 * d, p)
                 p.color = col; c.drawCircle(pt.x.toFloat(), pt.y.toFloat(), 5 * d, p)
                 lx = pt.x.toFloat(); ly = pt.y.toFloat()
             } else {
                 path.reset()
                 f.pts.forEachIndexed { i, s ->
-                    pj.toPixels(GeoPoint(s.lat, s.lon), pt)
+                    gp.setCoords(s.lat, s.lon); pj.toPixels(gp, pt)
                     if (i == 0) path.moveTo(pt.x.toFloat(), pt.y.toFloat()) else path.lineTo(pt.x.toFloat(), pt.y.toFloat())
                     lx += pt.x; ly += pt.y
                 }
@@ -207,7 +214,7 @@ class SurveyOverlay(private val act: MainActivity) : Overlay() {
                 p.strokeJoin = Paint.Join.ROUND; p.strokeCap = Paint.Cap.ROUND
                 c.drawPath(path, p)
                 if (f === draft || map.zoomLevelDouble >= 17) for (s in f.pts) {
-                    pj.toPixels(GeoPoint(s.lat, s.lon), pt)
+                    gp.setCoords(s.lat, s.lon); pj.toPixels(gp, pt)
                     p.style = Paint.Style.FILL; p.color = 0xFFFFFFFF.toInt(); c.drawCircle(pt.x.toFloat(), pt.y.toFloat(), 4 * d, p)
                     p.color = col; c.drawCircle(pt.x.toFloat(), pt.y.toFloat(), 2.5f * d, p)
                 }

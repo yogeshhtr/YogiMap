@@ -142,6 +142,7 @@ class TrackService : Service(), LocationListener, SensorEventListener {
     override fun onDestroy() {
         try { lm.removeUpdates(this) } catch (_: Exception) {}
         sm?.unregisterListener(this)
+        Health.flush()
         try { wake?.release() } catch (_: Exception) {}
         wake = null
         super.onDestroy()

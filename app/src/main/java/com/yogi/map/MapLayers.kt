@@ -11,6 +11,7 @@ import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.view.View
 import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
+import org.osmdroid.tileprovider.tilesource.TileSourcePolicy
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.util.MapTileIndex
 import org.osmdroid.views.MapView
@@ -24,8 +25,9 @@ import java.util.Locale
  */
 class UrlTiles(
     name: String, minZ: Int, maxZ: Int, ext: String,
-    private val template: String, private val subs: List<String>, copyright: String
-) : OnlineTileSourceBase(name, minZ, maxZ, 256, ext, arrayOf(template), copyright) {
+    private val template: String, private val subs: List<String>, copyright: String,
+    policy: TileSourcePolicy = TileSourcePolicy()
+) : OnlineTileSourceBase(name, minZ, maxZ, 256, ext, arrayOf(template), copyright, policy) {
     override fun getTileURLString(pMapTileIndex: Long): String {
         val z = MapTileIndex.getZoom(pMapTileIndex)
         val x = MapTileIndex.getX(pMapTileIndex)
@@ -111,6 +113,9 @@ object Custom {
 
 object Styles {
     private val osmCredit = "© OpenStreetMap contributors"
+    /** tile.openstreetmap.org usage policy: at most 2 connections, no bulk or look-ahead downloads, a meaningful app name. */
+    private val osmPolicy = TileSourcePolicy(2, TileSourcePolicy.FLAG_NO_BULK or TileSourcePolicy.FLAG_NO_PREVENTIVE or
+        TileSourcePolicy.FLAG_USER_AGENT_MEANINGFUL or TileSourcePolicy.FLAG_USER_AGENT_NORMALIZED)
     private val nasa = "Imagery: NASA EOSDIS GIBS"
     fun gibs(layer: String, level: Int, ext: String, time: String = "") =
         "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/$layer/default/$time/GoogleMapsCompatible_Level$level/{z}/{y}/{x}.$ext"
@@ -124,7 +129,7 @@ object Styles {
     private val builtins: List<MapStyle> = listOf(
         // ---- open maps
         MapStyle("Standard", "OpenStreetMap", "Maps", UrlTiles("osm", 0, 19, ".png",
-            "https://tile.openstreetmap.org/{z}/{x}/{y}.png", emptyList(), osmCredit), osmCredit),
+            "https://tile.openstreetmap.org/{z}/{x}/{y}.png", emptyList(), osmCredit, osmPolicy), osmCredit),
         MapStyle("Topographic", "OpenTopoMap · contours and heights", "Maps", UrlTiles("opentopo", 0, 17, ".png",
             "https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png", listOf("a", "b", "c"), "OpenTopoMap"),
             "Map data © OpenStreetMap contributors, SRTM · Style © OpenTopoMap (CC-BY-SA)"),
@@ -191,11 +196,14 @@ class MeOverlay : Overlay() {
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val cone = Paint(Paint.ANTI_ALIAS_FLAG)
     private val path = Path()
+    private val gp = GeoPoint(0.0, 0.0)
+    private val arc = RectF()
 
     override fun draw(c: Canvas, map: MapView, shadow: Boolean) {
         if (shadow || lat.isNaN()) return
         val pj = map.projection
-        pj.toPixels(GeoPoint(lat, lon), pt)
+        gp.setCoords(lat, lon)
+        pj.toPixels(gp, pt)
         val d = map.context.resources.displayMetrics.density
         val accPx = pj.metersToPixels(accuracy)
         if (accPx > 12 * d) {
@@ -210,7 +218,8 @@ class MeOverlay : Overlay() {
                 0x99007AFF.toInt(), 0x00007AFF, android.graphics.Shader.TileMode.CLAMP)
             path.reset()
             path.moveTo(pt.x.toFloat(), pt.y.toFloat())
-            path.arcTo(RectF(pt.x - r, pt.y - r, pt.x + r, pt.y + r), heading - 90 - 30, 60f)
+            arc.set(pt.x - r, pt.y - r, pt.x + r, pt.y + r)
+            path.arcTo(arc, heading - 90 - 30, 60f)
             path.close()
             c.drawPath(path, cone)
         }

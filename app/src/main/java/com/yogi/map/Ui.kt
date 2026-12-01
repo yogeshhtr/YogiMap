@@ -60,7 +60,7 @@ object Store {
     fun dbl(k: String, d: Double): Double = java.lang.Double.longBitsToDouble(sp.getLong(k, java.lang.Double.doubleToLongBits(d)))
     fun setDbl(k: String, v: Double) { sp.edit().putLong(k, java.lang.Double.doubleToLongBits(v)).apply() }
     fun obj(k: String): JSONObject = try { JSONObject(str(k, "{}")) } catch (_: Exception) { JSONObject() }
-    fun setObj(k: String, o: JSONObject) { sp.edit().putString(k, o.toString()).commit() }
+    fun setObj(k: String, o: JSONObject) { sp.edit().putString(k, o.toString()).apply() }
     fun prefs(): SharedPreferences = sp
 }
 

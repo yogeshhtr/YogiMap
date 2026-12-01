@@ -169,6 +169,15 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
         val mb = Store.int("cacheMb", 500).toLong()
         cfg.tileFileSystemCacheMaxBytes = mb * 1024 * 1024
         cfg.tileFileSystemCacheTrimBytes = mb * 1024 * 1024 * 8 / 10
+        // speed: more parallel tile downloads and disk reads, a bigger in-memory tile cache,
+        // and keep saved tiles 30 days before asking the server again (instant maps, less data)
+        cfg.tileDownloadThreads = 6.toShort()
+        cfg.tileFileSystemThreads = 8.toShort()
+        cfg.tileDownloadMaxQueueSize = 80.toShort()
+        cfg.tileFileSystemMaxQueueSize = 80.toShort()
+        cfg.cacheMapTileCount = 48.toShort()
+        cfg.expirationOverrideDuration = 30L * 24 * 3600 * 1000
+        cfg.isMapViewHardwareAccelerated = true
 
         window.statusBarColor = Color.WHITE
         window.navigationBarColor = Color.WHITE
@@ -268,7 +277,7 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
         rotation = RotationGestureOverlay(map).apply { isEnabled = Store.bool("rotate", true) }
         surveyOverlay = SurveyOverlay(this)
         for (o in Styles.overlays) if (overlayOn(o.id)) tileOverlays[o.id] = makeTiles(o.source, o.id == "relief")
-        refreshPoints(false); refreshTracks(false)
+        refreshPoints(false)
 
         crosshair = CrosshairView(this).apply { visibility = View.GONE }
         root.addView(crosshair, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.CENTER))
@@ -359,6 +368,7 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
         applyStyle(styleIndex())
         rebuildOverlays()
         layoutChrome()
+        refreshTracks()
         drawCredit()
     }
 
@@ -589,17 +599,25 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
 
     val kindColors = intArrayOf(0xFFFF2D55.toInt(), 0xFFFF9500.toInt(), 0xFFAF52DE.toInt(), 0xFF34C759.toInt(), 0xFF5856D6.toInt())
 
-    fun refreshTracks(rebuild: Boolean = true) {
-        trackLines.clear()
-        for (t in Db.tracks) if (t.shown) {
-            val pts = Db.trackPoints(t.id).map { GeoPoint(it.lat, it.lon) }
-            if (pts.size > 1) {
-                val l = line(pts, kindColors[t.kind.coerceIn(0, 4)], 4.5f)
-                l.setOnClickListener { _, _, _ -> trackDetail(t); true }
-                trackLines.add(l)
+    private var trackGen = 0
+
+    /** Reads shown tracks in the background, then draws them (keeps start-up and the UI smooth). */
+    fun refreshTracks(@Suppress("UNUSED_PARAMETER") rebuild: Boolean = true) {
+        val gen = ++trackGen
+        val shown = Db.tracks.filter { it.shown }
+        bg {
+            val loaded = shown.map { t -> t to Db.trackPoints(t.id).map { GeoPoint(it.lat, it.lon) } }
+            ui {
+                if (gen != trackGen) return@ui
+                trackLines.clear()
+                for ((t, pts) in loaded) if (pts.size > 1) {
+                    val l = line(pts, kindColors[t.kind.coerceIn(0, 4)], 4.5f)
+                    l.setOnClickListener { _, _, _ -> trackDetail(t); true }
+                    trackLines.add(l)
+                }
+                rebuildOverlays()
             }
         }
-        if (rebuild) rebuildOverlays()
     }
 
     fun goTo(lat: Double, lon: Double, zoom: Double? = null) {
@@ -717,6 +735,7 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
     private val rm = FloatArray(9)
     private val ori = FloatArray(3)
     private var lastHeadDraw = 0L
+    private var lastHeadDrawn = 0f
 
     private fun startSensors() {
         sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
@@ -753,8 +772,10 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
                 heading = ((magHeading + declination) % 360 + 360) % 360
                 me.heading = heading
                 val now = System.currentTimeMillis()
-                if (now - lastHeadDraw > 120) {
+                val turned = Math.abs(((heading - lastHeadDrawn + 540) % 360) - 180) > 1.5f
+                if (now - lastHeadDraw > 120 && (turned || headingUp)) {
                     lastHeadDraw = now
+                    lastHeadDrawn = heading
                     if (headingUp) { map.mapOrientation = -heading; compassBtn.rotation = -heading }
                     if (!me.lat.isNaN() || headingUp) map.invalidate()
                     compassLive?.invoke()
@@ -780,6 +801,7 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
     }
 
     override fun onPause() {
+        Health.flush()
         h.removeCallbacks(ticker)
         stopLocation()
         sm.unregisterListener(this)
