@@ -88,6 +88,7 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
     var satView = 0
     var satText = ""
     private var gnssCb: Any? = null
+    private var nmeaCb: Any? = null
     var tab = 0
     var sheetState = 1
     private var sheetAnim: ValueAnimator? = null
@@ -188,6 +189,7 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
         else if (Build.VERSION.SDK_INT >= 23) window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
 
         buildUi()
+        recoverDraft()
         tab = Store.int("tab3", 0).coerceIn(0, T_SETTINGS)
         showTab(tab)
         if (savedInstanceState == null) handleIntent(intent)
@@ -321,7 +323,9 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
         compassBtn.setOnLongClickListener { showTab(T_COMPASS); true }
         rightCol.addView(compassBtn, LinearLayout.LayoutParams(dp(52), dp(52)).also { it.bottomMargin = dp(10) })
         locBtn = fab("➢") { myLocation() }
-        rightCol.addView(locBtn, LinearLayout.LayoutParams(dp(52), dp(52)))
+        rightCol.addView(locBtn, LinearLayout.LayoutParams(dp(52), dp(52)).also { it.bottomMargin = dp(10) })
+        // save a point of the open project where I stand
+        rightCol.addView(fab("📍+", 16f) { quickPoint() }.apply { background = ripple(C.ACCENT, 26f); setTextColor(Color.WHITE) }, LinearLayout.LayoutParams(dp(52), dp(52)))
         root.addView(rightCol)
 
         // zoom
@@ -413,7 +417,7 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
         root.post { setSheet(if (w && sheetState == 1) 2 else Store.int("sheet", 1), animate = false) }
     }
 
-    private val tabNames = listOf("📍 GPS", "🧭 Compass", "🛰 Satellite", "📐 Survey", "⭐ Places", "🥾 Tracks", "❤ Health", "🛠 Tools", "⚙")
+    private val tabNames = listOf("📍 GPS", "🧭 Compass", "🛰 Satellite", "📐 Project", "⭐ Places", "🥾 Tracks", "❤ Health", "🛠 Tools", "⚙")
 
     private fun drawTabs() {
         tabRow.removeAllViews()
@@ -576,6 +580,7 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
         liveLine?.let { o.add(it) }
         temp["route"]?.let { o.addAll(it) }
         temp["measure"]?.let { o.addAll(it) }
+        temp["layout"]?.let { o.addAll(it) }
         o.add(surveyOverlay)
         o.addAll(pointMarkers)
         temp["hazards"]?.let { o.addAll(it) }
@@ -727,6 +732,10 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
                 }
                 lm.registerGnssStatusCallback(cb, Handler(Looper.getMainLooper()))
                 gnssCb = cb
+                // the GPS chip's own sea-level correction
+                val nm = android.location.OnNmeaMessageListener { msg, _ -> try { Fix.nmea(msg) } catch (_: Exception) {} }
+                lm.addNmeaListener(nm, Handler(Looper.getMainLooper()))
+                nmeaCb = nm
             } catch (_: Exception) {}
         }
     }
@@ -734,7 +743,8 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
     private fun stopLocation() {
         try { lm.removeUpdates(this) } catch (_: Exception) {}
         if (Build.VERSION.SDK_INT >= 24) (gnssCb as? GnssStatus.Callback)?.let { try { lm.unregisterGnssStatusCallback(it) } catch (_: Exception) {} }
-        gnssCb = null
+        if (Build.VERSION.SDK_INT >= 24) (nmeaCb as? android.location.OnNmeaMessageListener)?.let { try { lm.removeNmeaListener(it) } catch (_: Exception) {} }
+        gnssCb = null; nmeaCb = null
     }
 
     override fun onLocationChanged(l: Location) {
@@ -899,7 +909,34 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
     // ------------------------------------------------------------------ files
     fun exportFile(name: String, mime: String, content: String) = exportBytes(name, mime, content.toByteArray())
 
+    /** Makes a file in the background, then saves it where the person chooses, or sends it with another app. */
+    fun exportTo(name: String, mime: String, share: Boolean, write: (java.io.OutputStream) -> Unit) {
+        toast("Preparing $name…")
+        bg {
+            val dir = File(cacheDir, "share"); dir.mkdirs()
+            dir.listFiles()?.forEach { if (System.currentTimeMillis() - it.lastModified() > 3_600_000) it.delete() }
+            val f = File(dir, name)
+            var err = ""
+            try { f.outputStream().buffered().use { write(it) } } catch (e: Throwable) { err = e.message ?: e.javaClass.simpleName }
+            val why = err
+            ui {
+                if (why.isNotEmpty()) { toast("Could not export: $why"); return@ui }
+                fun send() = try {
+                    val uri = androidx.core.content.FileProvider.getUriForFile(this, "com.yogi.map.files", f)
+                    startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Send $name"))
+                } catch (e: Exception) { toast("Could not send: ${e.message}") }
+                if (share) { send(); return@ui }
+                Store.setStr("expFile", f.path)
+                try {
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(mime).putExtra(Intent.EXTRA_TITLE, name), RES_EXPORT)
+                } catch (_: Exception) { Store.setStr("expFile", ""); send() }
+            }
+        }
+    }
+
     fun exportBytes(name: String, mime: String, bytes: ByteArray) {
+        Store.setStr("expFile", "")
         pendingBytes = bytes
         try {
             @Suppress("DEPRECATION")
@@ -966,6 +1003,15 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
         when (requestCode) {
             RES_EXPORT -> {
                 val u = data?.data ?: return
+                val big = Store.str("expFile")
+                if (big.isNotEmpty()) {          // written to a file first (project exports)
+                    Store.setStr("expFile", "")
+                    bg {
+                        val err = try { contentResolver.openOutputStream(u, "wt")!!.use { o -> File(big).inputStream().use { it.copyTo(o) } }; null } catch (e: Exception) { e.message ?: "unknown error" }
+                        ui { toast(if (err == null) "Saved" else "Could not save: $err") }
+                    }
+                    return
+                }
                 try {
                     contentResolver.openOutputStream(u, "wt")?.use { it.write(pendingBytes) }
                     toast("Saved")

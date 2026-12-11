@@ -23,7 +23,8 @@ import java.util.Locale
 import kotlin.math.sqrt
 
 /** One measured position: averaged GPS fix (n samples, sd = spread in metres) or a crosshair point (n = 0). */
-class SPt(val lat: Double, val lon: Double, val alt: Double, val acc: Double, val n: Int, val sd: Double = Double.NaN)
+class SPt(val lat: Double, val lon: Double, val alt: Double, val acc: Double, val n: Int, val sd: Double = Double.NaN,
+          /** Where the height came from: 0 = GPS or the source file, 1 = terrain model. */ val src: Int = 0)
 
 /** A surveyed feature: point (0), line (1) or area (2), with attributes. */
 class Feature(
@@ -41,8 +42,29 @@ object Survey {
 
     fun init(ctx: Context) {
         if (::file.isInitialized) return
-        file = File(ctx.filesDir, "survey.json")
-        load()
+        Projects.init(ctx)
+        open(Projects.file(Projects.current()))
+    }
+
+    /** Switches to another project's file. */
+    fun open(f: File) { file = f; load() }
+
+    fun parse(f: JSONObject): Feature {
+        val pa = f.getJSONArray("pts")
+        val pts = ArrayList<SPt>()
+        for (j in 0 until pa.length()) {
+            val p = pa.getJSONArray(j)
+            pts.add(SPt(p.getDouble(0), p.getDouble(1), p.optDouble(2, Double.NaN), p.optDouble(3, Double.NaN), p.optInt(4, 0), p.optDouble(5, Double.NaN), p.optInt(6, 0)))
+        }
+        return Feature(f.getLong("id"), f.optString("layer"), f.optInt("type"), f.optString("name"), f.optString("code"),
+            f.optString("desc"), pts, f.optLong("time"), f.optString("photo"))
+    }
+
+    fun json(f: Feature): JSONObject {
+        val pa = JSONArray()
+        for (p in f.pts) pa.put(JSONArray().put(p.lat).put(p.lon).put(num(p.alt)).put(num(p.acc)).put(p.n).put(num(p.sd)).put(p.src))
+        return JSONObject().put("id", f.id).put("layer", f.layer).put("type", f.type).put("name", f.name).put("code", f.code)
+            .put("desc", f.desc).put("pts", pa).put("time", f.time).put("photo", f.photo)
     }
 
     private fun load() {
@@ -53,17 +75,13 @@ object Survey {
             for (i in 0 until la.length()) { val l = la.getJSONObject(i); layers.add(SLayer(l.getString("name"), l.getInt("type"), l.getInt("color"))) }
             val fa = o.optJSONArray("features") ?: JSONArray()
             for (i in 0 until fa.length()) {
-                val f = fa.getJSONObject(i)
-                val pa = f.getJSONArray("pts")
-                val pts = ArrayList<SPt>()
-                for (j in 0 until pa.length()) {
-                    val p = pa.getJSONArray(j)
-                    pts.add(SPt(p.getDouble(0), p.getDouble(1), p.optDouble(2, Double.NaN), p.optDouble(3, Double.NaN), p.optInt(4, 0), p.optDouble(5, Double.NaN)))
-                }
-                features.add(Feature(f.getLong("id"), f.optString("layer"), f.optInt("type"), f.optString("name"), f.optString("code"),
-                    f.optString("desc"), pts, f.optLong("time"), f.optString("photo")))
+                val f = parse(fa.getJSONObject(i))
+                if (f.pts.isNotEmpty()) features.add(f)
             }
-        } catch (_: Exception) {}
+        } catch (_: Exception) {
+            // unreadable: keep a copy, so saving over it can never destroy field work
+            if (file.length() > 0) try { file.copyTo(File(file.path + ".bad" + System.currentTimeMillis())) } catch (_: Exception) {}
+        }
         if (layers.isEmpty()) {
             layers.add(SLayer("Points", 0, 0xFFFF3B30.toInt()))
             layers.add(SLayer("Lines", 1, 0xFF007AFF.toInt()))
@@ -77,13 +95,8 @@ object Survey {
         val la = JSONArray()
         for (l in layers) la.put(JSONObject().put("name", l.name).put("type", l.type).put("color", l.color))
         val fa = JSONArray()
-        for (f in features) {
-            val pa = JSONArray()
-            for (p in f.pts) pa.put(JSONArray().put(p.lat).put(p.lon).put(num(p.alt)).put(num(p.acc)).put(p.n).put(num(p.sd)))
-            fa.put(JSONObject().put("id", f.id).put("layer", f.layer).put("type", f.type).put("name", f.name).put("code", f.code)
-                .put("desc", f.desc).put("pts", pa).put("time", f.time).put("photo", f.photo))
-        }
-        val tmp = File(file.parentFile, "survey.json.tmp")
+        for (f in features) fa.put(json(f))
+        val tmp = File(file.path + ".tmp")
         tmp.writeText(JSONObject().put("layers", la).put("features", fa).toString())
         if (!tmp.renameTo(file)) { file.delete(); tmp.renameTo(file) }
     }
@@ -160,10 +173,44 @@ object Fix {
     /** Height above sea level when the phone gives it (Android 14+), else GPS (ellipsoid) height. */
     fun alt(l: Location): Double = when {
         android.os.Build.VERSION.SDK_INT >= 34 && l.hasMslAltitude() -> l.mslAltitudeMeters
-        l.hasAltitude() -> l.altitude
+        l.hasAltitude() -> { val s = sep(l.latitude, l.longitude); if (s.isNaN()) l.altitude else l.altitude - s }
         else -> Double.NaN
     }
-    fun altKind(l: Location?): String = if (l != null && android.os.Build.VERSION.SDK_INT >= 34 && l.hasMslAltitude()) "above sea level" else "GPS (ellipsoid)"
+    fun isMsl(l: Location) = (android.os.Build.VERSION.SDK_INT >= 34 && l.hasMslAltitude()) || !sep(l.latitude, l.longitude).isNaN()
+    fun altKind(l: Location?): String = if (l != null && isMsl(l)) "above sea level" else "GPS (ellipsoid, not sea level)"
+
+    // Older phones only give the height above the ellipsoid, tens of metres off sea level in Nepal. Their GPS chip
+    // also reports the difference (geoid separation) in its NMEA "GGA" message, so that is used to correct it.
+    private var geoid: DoubleArray? = null
+    private var geoidRead = false
+
+    private fun sep(lat: Double, lon: Double): Double {
+        if (!geoidRead) {
+            geoidRead = true
+            val v = Store.str("geoid").split(',').mapNotNull { it.toDoubleOrNull() }
+            if (geoid == null && v.size == 3) geoid = v.toDoubleArray()
+        }
+        val g = geoid ?: return Double.NaN
+        return if (Math.abs(g[1] - lat) < 0.5 && Math.abs(g[2] - lon) < 0.5) g[0] else Double.NaN
+    }
+
+    fun nmea(s: String?) {
+        val g = gga(s ?: return) ?: return
+        val old = geoid
+        geoid = g
+        if (old == null || Math.abs(old[0] - g[0]) > 0.5 || Math.abs(old[1] - g[1]) > 0.1 || Math.abs(old[2] - g[2]) > 0.1) Store.setStr("geoid", g.joinToString(","))
+    }
+
+    /** Geoid separation, latitude, longitude from a GGA sentence; null when it has no usable value. */
+    fun gga(s: String): DoubleArray? {
+        if (s.length < 7 || s[0] != '$' || s.substring(3, 6) != "GGA") return null
+        val f = s.split(',')
+        if (f.size < 13 || f[6] == "0" || f[6].isEmpty()) return null
+        val sep = f[11].toDoubleOrNull() ?: return null
+        if (sep == 0.0 || Math.abs(sep) > 120) return null
+        fun deg(v: String, h: String): Double? { val x = v.toDoubleOrNull() ?: return null; val d = Math.floor(x / 100); return (d + (x - d * 100) / 60) * (if (h == "S" || h == "W") -1 else 1) }
+        return doubleArrayOf(sep, deg(f[2], f[3]) ?: return null, deg(f[4], f[5]) ?: return null)
+    }
 }
 
 /** Draws all survey features with name labels; tapping one opens it. */
@@ -248,55 +295,6 @@ class SurveyOverlay(private val act: MainActivity) : Overlay() {
 
 // ================================================================ panels
 
-fun MainActivity.surveyPanel(): Unit = panel("Survey") { b ->
-    val top = card()
-    top.addView(label("Collect points, lines and areas for GIS and AutoCAD", 14f, C.SUB))
-    top.addView(buttons("📍 GPS point" to { averagePanel(null) }, "✛ Crosshair point" to { crosshairPoint() },
-        color = C.ACCENT, textColor = 0xFFFFFFFF.toInt()).lin(t = dp(8)))
-    top.addView(buttons("〰 Line" to { capturePanel(1) }, "⬠ Area" to { capturePanel(2) }).lin(t = dp(6)))
-    top.addView(buttons("📤 Export" to { exportDialog() }, "🗂 Layers" to { layersEditPanel() }).lin(t = dp(6)))
-    top.addView(buttons("🌍 3D Earth" to { openEarth() }, "🌏 Google Earth app" to { openInGoogleEarth() }).lin(t = dp(6)))
-    b.addView(top)
-
-    val st = card()
-    val (r1, v1) = kv("GPS now", "–")
-    st.addView(r1)
-    st.addView(kv("Pole / antenna height", String.format(Locale.US, "%.2f m", Survey.pole)).first.apply {
-        setOnClickListener { poleDialog() }
-    })
-    b.addView(st)
-    live = {
-        val l = loc
-        v1.text = if (l == null) "no fix" else String.format(Locale.US, "±%.1f m · %d sats", l.accuracy, satUsed)
-    }
-    live?.invoke()
-
-    if (Survey.features.isEmpty()) {
-        b.addView(label("Nothing surveyed yet.\n\n📍 GPS point stands still and averages many GPS readings for the best accuracy.\n✛ Crosshair point uses the centre of the map.\nLines and areas take their corners from GPS, the crosshair, or a walk.", 15f, C.SUB)
-            .lin(l = dp(18), r = dp(18), t = dp(8)))
-        return@panel
-    }
-    for (type in 0..2) {
-        val list = Survey.features.filter { it.type == type }
-        if (list.isEmpty()) continue
-        b.addView(label(Survey.types[type].uppercase(Locale.US) + "S · ${list.size}", 13f, C.SUB, true).lin(l = dp(18), t = dp(10), b = dp(4)))
-        for (f in list.sortedByDescending { it.time }.take(300)) {
-            val row = hbox().apply {
-                background = ripple(C.CARD, 12f)
-                setPadding(dp(14), dp(10), dp(14), dp(10))
-                addView(View(this@surveyPanel).apply { background = rounded(Survey.color(f), dpf(if (type == 0) 8f else 3f)) },
-                    LinearLayout.LayoutParams(dp(16), dp(16)).also { it.rightMargin = dp(12) })
-                val v = vbox()
-                v.addView(label(f.name + (if (f.code.isNotBlank()) "  · ${f.code}" else ""), 17f, C.TEXT, true))
-                v.addView(label(f.layer + " · " + featureSummary(f), 14f, C.SUB).apply { maxLines = 2 })
-                addView(v.lin(0, WRAP, 1f))
-                setOnClickListener { featurePanel(f) }
-            }
-            b.addView(row.lin(l = dp(12), r = dp(12), b = dp(6)))
-        }
-    }
-}
-
 fun featureSummary(f: Feature): String = when (f.type) {
     0 -> { val p = f.pts[0]; (if (p.n > 0) String.format(Locale.US, "±%.1f m, %d readings", p.acc, p.n) else "crosshair") + (if (!p.alt.isNaN()) String.format(Locale.US, " · %.1f m", p.alt) else "") }
     1 -> distText(Survey.length(f)) + " · ${f.pts.size} corners"
@@ -313,7 +311,7 @@ fun MainActivity.poleDialog() {
 }
 
 /** Stand still and average GPS readings. For a line/area corner, [onDone] gets the result instead of saving a point. */
-fun MainActivity.averagePanel(onDone: ((SPt) -> Unit)?) {
+fun MainActivity.averagePanel(onDone: ((SPt) -> Unit)?, title: String = "") {
     if (!hasLoc()) { askLocation(); return }
     openSheet()
     val av = Averager()
@@ -321,7 +319,7 @@ fun MainActivity.averagePanel(onDone: ((SPt) -> Unit)?) {
     val maxAcc = Store.int("maxAcc", 20).toFloat()
     var rejected = 0
     val startMs = System.currentTimeMillis()
-    panel(if (onDone == null) "GPS point" else "GPS corner", sub = true) { b ->
+    panel(title.ifEmpty { if (onDone == null) "GPS point" else "GPS corner" }, sub = true) { b ->
         val c = card()
         val big = label("Hold still…", 26f, C.TEXT, true)
         c.addView(big)
@@ -350,7 +348,7 @@ fun MainActivity.averagePanel(onDone: ((SPt) -> Unit)?) {
             if (onDone != null) { onDone(r); return }
             attributesDialog(null, 0, arrayListOf(r))
         }
-        c.addView(buttons("✓ Use this" to { finish() }, "Cancel" to { running = false; gpsHook = null; back?.invoke() }).lin(t = dp(10)))
+        c.addView(buttons("✓ Save now" to { finish() }, "Cancel" to { running = false; gpsHook = null; back?.invoke() }).lin(t = dp(10)))
         b.addView(c)
         gpsHook = { l ->
             if (running) {
@@ -458,50 +456,6 @@ fun MainActivity.capturePanel(type: Int) {
     }
 }
 
-/** Name, code, layer, note and photo for a new or existing feature. */
-fun MainActivity.attributesDialog(existing: Feature?, type: Int, pts: ArrayList<SPt>) {
-    val id = existing?.id ?: Db.newId()
-    var layer = existing?.layer ?: Store.str("lastLayer$type", Survey.layers.firstOrNull { it.type == type }?.name ?: Survey.types[type])
-    var photo = existing?.photo ?: ""
-    val col = vbox().apply { setPadding(dp(18), dp(8), dp(18), dp(8)) }
-    val name = field("Name / ID", existing?.name ?: Survey.nextName(type))
-    val code = field("Code (e.g. TREE, MH, BM, FENCE)", existing?.code ?: Store.str("lastCode$type"))
-    val desc = field("Description / notes", existing?.desc ?: "", multi = true)
-    col.addView(name); col.addView(code.lin(t = dp(8))); col.addView(desc.lin(t = dp(8)))
-    col.addView(label("Layer", 14f, C.SUB).lin(t = dp(10)))
-    val chips = hbox()
-    fun drawChips() {
-        chips.removeAllViews()
-        for (l in Survey.layers.filter { it.type == type }) chips.addView(chip("● " + l.name, l.name == layer) { layer = l.name; drawChips() }.apply { if (l.name != layer) setTextColor(l.color) })
-    }
-    drawChips()
-    col.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(chips) })
-    val thumb = android.widget.ImageView(this).apply { scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; visibility = View.GONE }
-    col.addView(thumb, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(140)).also { it.topMargin = dp(8) })
-    fun showThumb() {
-        if (photo.isBlank()) { thumb.visibility = View.GONE; return }
-        thumb.visibility = View.VISIBLE
-        val f = Db.photoFile(photo)
-        bg { val bm = Photos.thumb(f, 600); ui { thumb.setImageBitmap(bm) } }
-    }
-    showThumb()
-    val setPhoto: (String) -> Unit = { n -> photo = n; showThumb() }
-    col.addView(buttons("📷 Photo" to { takePhoto(id, setPhoto) }, "🖼 Gallery" to { pickPhoto(id, setPhoto) }).lin(t = dp(6)))
-    AlertDialog.Builder(this).setTitle(if (existing == null) "Save " + Survey.types[type].lowercase(Locale.US) else "Edit " + (existing.name))
-        .setView(ScrollView(this).apply { addView(col) })
-        .setPositiveButton("Save") { _, _ ->
-            Store.setStr("lastLayer$type", layer); Store.setStr("lastCode$type", code.text.toString().trim())
-            val f = existing ?: Feature(id, layer, type, "", "", "", pts, System.currentTimeMillis()).also { Survey.features.add(it) }
-            f.name = name.text.toString().trim().ifBlank { Survey.nextName(type) }
-            f.code = code.text.toString().trim(); f.desc = desc.text.toString().trim(); f.layer = layer; f.photo = photo
-            Survey.save()
-            toast("Saved ${f.name}")
-            map.invalidate()
-            if (existing != null) featurePanel(f) else showTab(MainActivity.T_SURVEY)
-        }
-        .setNegativeButton("Cancel", null).show()
-}
-
 fun MainActivity.featurePanel(f: Feature) {
     openSheet()
     zoomTo(f.pts.map { GeoPoint(it.lat, it.lon) })
@@ -511,7 +465,7 @@ fun MainActivity.featurePanel(f: Feature) {
         if (f.desc.isNotBlank()) c.addView(label(f.desc, 16f).lin(t = dp(6)))
         c.addView(label(dateTime(f.time), 13f, C.SUB).lin(t = dp(4)))
         b.addView(c)
-        if (f.photo.isNotBlank()) Photos.show(this, b, f.photo)
+        for (n in Photos.names(f.photo)) Photos.show(this, b, n)
         val k = card()
         if (f.type == 0) {
             val p = f.pts[0]
@@ -520,7 +474,8 @@ fun MainActivity.featurePanel(f: Feature) {
             k.addView(kv("UTM", Geo.utm(p.lat, p.lon)).first)
             k.addView(kv("MGRS", Geo.mgrs(p.lat, p.lon)).first)
             if (Geo.showMutm(p.lat, p.lon)) k.addView(kv("Nepal MUTM", Geo.mutm(p.lat, p.lon)).first)
-            if (!p.alt.isNaN()) k.addView(kv("Height", String.format(Locale.US, "%.2f m", p.alt)).first)
+            if (!p.alt.isNaN()) k.addView(kv(if (p.src == 1) "Height (terrain model)" else "Height", String.format(Locale.US, "%.2f m", p.alt)).first)
+            else k.addView(buttons("⛰ Get height from terrain model" to { fillHeight(f) { featurePanel(f) } }))
             if (p.n > 0) {
                 k.addView(kv("Accuracy", String.format(Locale.US, "±%.2f m", p.acc)).first)
                 k.addView(kv("Readings", "${p.n}" + (if (!p.sd.isNaN()) String.format(Locale.US, " · spread %.2f m", p.sd) else "")).first)
@@ -541,13 +496,14 @@ fun MainActivity.featurePanel(f: Feature) {
         b.addView(k)
         val a = card()
         a.addView(buttons("✎ Edit" to { attributesDialog(f, f.type, f.pts) }, "🔍 Zoom" to { zoomTo(f.pts.map { GeoPoint(it.lat, it.lon) }) }))
+        if (f.type > 0) a.addView(buttons("🎯 Follow this line (chainage, offset)" to { layoutPanel(f.name, f.pts.map { doubleArrayOf(it.lat, it.lon) }) }).lin(t = dp(6)))
         a.addView(buttons("📋 Copy" to { copy(featureText(f)) }, "↗ Share" to { shareText(featureText(f)) }).lin(t = dp(6)))
         if (f.type == 0) a.addView(buttons("🧭 Navigate here" to { routePanel(f.pts[0].lat, f.pts[0].lon, f.name) },
             "🧭 Compass to it" to { compassTarget = Triple(f.name, f.pts[0].lat, f.pts[0].lon); showTab(MainActivity.T_COMPASS) }).lin(t = dp(6)))
         a.addView(buttons("🗑 Delete" to {
             AlertDialog.Builder(this).setTitle("Delete ${f.name}?")
                 .setPositiveButton("Delete") { _, _ ->
-                    Survey.features.remove(f); if (f.photo.isNotBlank()) Db.photoFile(f.photo).delete()
+                    Survey.features.remove(f); for (n in Photos.names(f.photo)) Db.photoFile(n).delete()
                     Survey.save(); map.invalidate(); showTab(MainActivity.T_SURVEY)
                 }.setNegativeButton("Cancel", null).show()
         }, textColor = C.RED).lin(t = dp(6)))

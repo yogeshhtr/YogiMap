@@ -18,7 +18,8 @@ class TP(val lat: Double, val lon: Double, val alt: Double, val t: Long)
 /** A saved track (its points are in tracks/<id>.csv). */
 class Trk(
     val id: Long, var name: String, var kind: Int, val start: Long, val end: Long,
-    val dist: Double, val gain: Double, val moving: Long, val count: Int, var shown: Boolean
+    val dist: Double, val gain: Double, val moving: Long, val count: Int, var shown: Boolean,
+    /** Project it was recorded in, or "". */ var project: String = ""
 )
 
 object Cat {
@@ -100,7 +101,7 @@ object Db {
             for (i in 0 until a.length()) {
                 val o = a.getJSONObject(i)
                 tracks.add(Trk(o.getLong("id"), o.optString("name"), o.optInt("kind"), o.optLong("start"), o.optLong("end"),
-                    o.optDouble("dist"), o.optDouble("gain"), o.optLong("moving"), o.optInt("count"), o.optBoolean("shown", false)))
+                    o.optDouble("dist"), o.optDouble("gain"), o.optLong("moving"), o.optInt("count"), o.optBoolean("shown", false), o.optString("project")))
             }
         } catch (_: Exception) {}
     }
@@ -109,7 +110,7 @@ object Db {
         val a = JSONArray()
         for (t in tracks) a.put(JSONObject().apply {
             put("id", t.id); put("name", t.name); put("kind", t.kind); put("start", t.start); put("end", t.end)
-            put("dist", t.dist); put("gain", t.gain); put("moving", t.moving); put("count", t.count); put("shown", t.shown)
+            put("dist", t.dist); put("gain", t.gain); put("moving", t.moving); put("count", t.count); put("shown", t.shown); put("project", t.project)
         })
         writeSafe(File(dir, "tracks.json"), a.toString())
     }
@@ -131,7 +132,7 @@ object Db {
         if (p.alt.isNaN()) "" else String.format(Locale.US, "%.1f", p.alt), p.t)
 
     /** Saves a track and returns it; null if too short to keep. */
-    fun addTrack(name: String, kind: Int, pts: List<TP>, gainIn: Double = Double.NaN, movingIn: Long = -1): Trk? {
+    fun addTrack(name: String, kind: Int, pts: List<TP>, gainIn: Double = Double.NaN, movingIn: Long = -1, project: String = ""): Trk? {
         if (pts.size < 2) return null
         val id = newId()
         val sb = StringBuilder()
@@ -141,7 +142,7 @@ object Db {
         for (i in 1 until pts.size) d += Geo.distance(pts[i - 1].lat, pts[i - 1].lon, pts[i].lat, pts[i].lon)
         val gain = if (gainIn.isNaN()) Stats.gain(pts) else gainIn
         val moving = if (movingIn >= 0) movingIn else Stats.moving(pts)
-        val t = Trk(id, name.ifBlank { "Track " + dateTime(pts[0].t) }, kind, pts.first().t, pts.last().t, d, gain, moving, pts.size, true)
+        val t = Trk(id, name.ifBlank { "Track " + dateTime(pts[0].t) }, kind, pts.first().t, pts.last().t, d, gain, moving, pts.size, true, project)
         tracks.add(0, t)
         saveTracks()
         return t

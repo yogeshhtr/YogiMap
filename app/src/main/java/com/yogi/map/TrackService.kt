@@ -40,6 +40,14 @@ class TrackService : Service(), LocationListener, SensorEventListener {
         var speed = 0f
         var lastFix: Location? = null
         private var refAlt = Double.NaN
+        private var altMode = 0
+
+        /** One kind of height for a whole track (sea level or ellipsoid), so a late switch does not look like a climb. */
+        private fun height(l: Location): Double {
+            if (!l.hasAltitude()) return Double.NaN
+            if (altMode == 0) altMode = if (Fix.isMsl(l)) 1 else 2
+            return if (altMode == 2) l.altitude else if (Fix.isMsl(l)) Fix.alt(l) else Double.NaN
+        }
         private var pausedAt = 0L
         private var pausedTotal = 0L
 
@@ -53,6 +61,8 @@ class TrackService : Service(), LocationListener, SensorEventListener {
             startMs = System.currentTimeMillis()
             Db.currentFile().delete()
             Store.setInt("cur_kind", k)
+            Store.setStr("cur_project", Projects.active)
+            altMode = 0
             running = true
             ContextCompat.startForegroundService(ctx, Intent(ctx, TrackService::class.java))
         }
@@ -67,7 +77,7 @@ class TrackService : Service(), LocationListener, SensorEventListener {
         fun stop(ctx: Context, name: String = ""): Trk? {
             if (!running) return null
             running = false
-            val t = Db.addTrack(name, kind, ArrayList(pts), gain, movingMs)
+            val t = Db.addTrack(name, kind, ArrayList(pts), gain, movingMs, Store.str("cur_project"))
             pts.clear()
             Db.currentFile().delete()
             ctx.stopService(Intent(ctx, TrackService::class.java))
@@ -80,7 +90,7 @@ class TrackService : Service(), LocationListener, SensorEventListener {
             val f = Db.currentFile()
             if (!f.exists()) return
             val p = Db.readPts(f)
-            if (p.size > 1) Db.addTrack("Recovered " + dateTime(p[0].t), Store.int("cur_kind", 0), p)
+            if (p.size > 1) Db.addTrack("Recovered " + dateTime(p[0].t), Store.int("cur_kind", 0), p, project = Store.str("cur_project"))
             f.delete()
         }
     }
@@ -155,7 +165,7 @@ class TrackService : Service(), LocationListener, SensorEventListener {
         if (paused) return
         val acc = if (l.hasAccuracy()) l.accuracy else 10f
         if (acc > 40f) return
-        val alt = if (l.hasAltitude()) l.altitude else Double.NaN
+        val alt = height(l)
         val p = TP(l.latitude, l.longitude, alt, l.time.takeIf { it > 0 } ?: System.currentTimeMillis())
         val prev = pts.lastOrNull()
         if (prev != null) {

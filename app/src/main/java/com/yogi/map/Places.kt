@@ -14,6 +14,9 @@ import java.util.Locale
 
 /** Small helpers for point photos: kept at most 1600 px to save space. */
 object Photos {
+    /** A feature's photos, stored as "a.jpg|b.jpg". */
+    fun names(s: String): List<String> = s.split('|').filter { it.isNotBlank() }
+
     fun shrink(f: File) {
         try {
             val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }

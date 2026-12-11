@@ -247,6 +247,8 @@ fun MainActivity.kmlItemPanel(l: KLayer, i: KItem) {
         val mid = i.lat.size / 2
         c.addView(buttons("🧭 Route here" to { routePanel(i.lat[mid], i.lon[mid], KmlLayers.itemName(i)) },
             (if (i.type == 0) "⭐ Save place" else "📈 Profile") to { if (i.type == 0) editPoint(null, i.lat[0], i.lon[0], i.alt[0]) else profilePanel(KmlLayers.itemName(i), ring) }).lin(t = dp(8)))
+        if (i.type > 0) c.addView(button("🎯 Follow this line (chainage, offset)") { layoutPanel(KmlLayers.itemName(i), ring) }.lin(t = dp(6)))
+        else c.addView(button("➕ Add to project") { attributesDialog(null, 0, arrayListOf(KmlLayers.points(i)[0]), KmlLayers.itemName(i)) }.lin(t = dp(6)))
         c.addView(buttons("🗂 Whole file" to { kmlPanel(l) }).lin(t = dp(6)))
         b.addView(c)
     }

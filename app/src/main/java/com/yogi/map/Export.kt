@@ -1,7 +1,5 @@
 package com.yogi.map
 
-import android.app.AlertDialog
-import android.widget.HorizontalScrollView
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -14,7 +12,7 @@ import java.util.zip.ZipOutputStream
 
 /** A feature ready for export, from the survey, places or tracks. */
 class XF(val name: String, val code: String, val layer: String, val desc: String, val type: Int,
-         val pts: List<SPt>, val time: Long)
+         val pts: List<SPt>, val time: Long, val color: Int = 0, val photos: List<String> = emptyList())
 
 /** Coordinate system for exports: WGS84 lat/lon, or one UTM zone (metres) for the whole job. */
 class Crs(val zone: Int, val south: Boolean, val nepalCm: Int = 0) {
@@ -56,14 +54,19 @@ object Export {
     fun collect(survey: Boolean, places: Boolean, tracks: Boolean, files: Boolean = false): List<XF> {
         val out = ArrayList<XF>()
         if (files) out.addAll(KmlLayers.features())
-        if (survey) for (f in Survey.features) out.add(XF(f.name, f.code, f.layer, f.desc, f.type, f.pts, f.time))
-        if (places) for (p in Db.points) out.add(XF(p.name, Cat.name(p.cat), "Places", p.note, 0, listOf(SPt(p.lat, p.lon, p.alt, Double.NaN, 0)), p.time))
-        if (tracks) for (tr in Db.tracks) {
-            val pts = Db.trackPoints(tr.id).map { SPt(it.lat, it.lon, it.alt, Double.NaN, 1) }
-            if (pts.size > 1) out.add(XF(tr.name, Kind.names[tr.kind.coerceIn(0, Kind.names.size - 1)].substringAfter(' '), "Tracks", "", 1, pts, tr.start))
-        }
+        if (survey) for (f in Survey.features) out.add(XF(f.name, f.code, f.layer, f.desc, f.type, f.pts, f.time, Survey.color(f), Photos.names(f.photo)))
+        if (places) for (p in Db.points) out.add(XF(p.name, Cat.name(p.cat), "Places", p.note, 0, listOf(SPt(p.lat, p.lon, p.alt, Double.NaN, 0)), p.time, Cat.color(p.cat), Photos.names(p.photo)))
+        if (tracks) out.addAll(tracks(Db.tracks))
         return out
     }
+
+    fun tracks(list: List<Trk>): List<XF> = list.mapNotNull { tr ->
+        val pts = Db.trackPoints(tr.id).map { SPt(it.lat, it.lon, it.alt, Double.NaN, 1) }
+        if (pts.size < 2) null else XF(tr.name, Kind.names[tr.kind.coerceIn(0, Kind.names.size - 1)].substringAfter(' '), "Tracks", "", 1, pts, tr.start, 0xFFFF2D55.toInt())
+    }
+
+    /** Middle longitude of the data, to choose the MUTM zone. */
+    fun midLon(list: List<XF>): Double { val all = list.flatMap { it.pts }; return if (all.isEmpty()) 84.0 else all.sumOf { it.lon } / all.size }
 
     /** The UTM zone that fits most of the data. */
     fun bestCrs(list: List<XF>): Crs {
@@ -105,19 +108,42 @@ object Export {
     }
 
     // ---------------------------------------------------------------- KML (WGS84)
-    fun kml(list: List<XF>): String {
-        val sb = StringBuilder("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<kml xmlns=\"http://www.opengis.net/kml/2.2\"><Document><name>Yogi Map survey</name>\n")
+    private fun kcol(c: Int, alpha: Int) = String.format("%02x%02x%02x%02x", alpha, c and 255, (c shr 8) and 255, (c shr 16) and 255)
+
+    /** The balloon shown in Google Earth. */
+    private fun balloon(f: XF, photoDir: Boolean): String {
+        val sb = StringBuilder()
+        if (photoDir) for (n in f.photos) sb.append("<img src=\"photos/").append(esc(n)).append("\" width=\"420\"/><br/>")
+        if (f.desc.isNotBlank()) sb.append("<p>").append(esc(f.desc).replace("\n", "<br/>")).append("</p>")
+        sb.append("<table>")
+        fun row(k: String, v: String) { if (v.isNotBlank()) sb.append("<tr><td><b>").append(k).append("</b></td><td>").append(esc(v)).append("</td></tr>") }
+        row("Code", f.code); row("Layer", f.layer)
+        if (f.type == 0) {
+            val p = f.pts[0]
+            row("Lat, Lon", Geo.dec(p.lat, p.lon)); row("UTM", Geo.utm(p.lat, p.lon))
+            if (Geo.inNepal(p.lat, p.lon)) row("Nepal MUTM", Geo.mutm(p.lat, p.lon))
+            if (!p.alt.isNaN()) row(if (p.src == 1) "Height (terrain model)" else "Height", String.format(Locale.US, "%.2f m", p.alt))
+            if (p.n > 0 && !p.acc.isNaN()) row("GPS accuracy", String.format(Locale.US, "±%.1f m (%d readings)", p.acc, p.n))
+        } else row("Length", String.format(Locale.US, "%.2f m", len(f)))
+        if (f.type == 2) row("Area", String.format(Locale.US, "%.2f m²", area(f)))
+        row("Time", t(f.time))
+        return sb.append("</table>").toString().replace("]]>", "]] >")
+    }
+
+    fun kml(list: List<XF>, title: String = "Yogi Map", photoDir: Boolean = false): String {
+        val sb = StringBuilder("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<kml xmlns=\"http://www.opengis.net/kml/2.2\"><Document><name>").append(esc(title)).append("</name>\n")
         for ((layer, fs) in list.groupBy { it.layer }) {
             sb.append("<Folder><name>").append(esc(layer)).append("</name>\n")
             for (f in fs) {
-                sb.append("<Placemark><name>").append(esc(f.name)).append("</name>")
-                sb.append("<description>").append(esc(listOf(f.code, f.desc).filter { it.isNotBlank() }.joinToString(" · "))).append("</description>")
-                sb.append("<ExtendedData><Data name=\"code\"><value>").append(esc(f.code)).append("</value></Data></ExtendedData>")
-                fun c(p: SPt) = f6(p.lon) + "," + f6(p.lat) + "," + (if (p.alt.isNaN()) "0" else f3(p.alt))
+                sb.append("<Placemark><name>").append(esc(f.name)).append("</name><description><![CDATA[").append(balloon(f, photoDir)).append("]]></description>")
+                val c = if (f.color != 0) f.color else 0xFFFF2D55.toInt()
+                sb.append("<Style><IconStyle><color>").append(kcol(c, 255)).append("</color><Icon><href>http://maps.google.com/mapfiles/kml/paddle/wht-blank.png</href></Icon></IconStyle><LineStyle><color>")
+                    .append(kcol(c, 255)).append("</color><width>3</width></LineStyle><PolyStyle><color>").append(kcol(c, 80)).append("</color></PolyStyle></Style>")
+                fun xyz(p: SPt) = f6(p.lon) + "," + f6(p.lat) + "," + (if (p.alt.isNaN()) "0" else f3(p.alt))
                 when {
-                    f.type == 0 || f.pts.size == 1 -> sb.append("<Point><coordinates>").append(c(f.pts[0])).append("</coordinates></Point>")
-                    f.type == 1 -> sb.append("<LineString><tessellate>1</tessellate><coordinates>").append(f.pts.joinToString(" ") { c(it) }).append("</coordinates></LineString>")
-                    else -> sb.append("<Polygon><outerBoundaryIs><LinearRing><coordinates>").append((f.pts + f.pts[0]).joinToString(" ") { c(it) })
+                    f.type == 0 || f.pts.size == 1 -> sb.append("<Point><coordinates>").append(xyz(f.pts[0])).append("</coordinates></Point>")
+                    f.type == 1 -> sb.append("<LineString><tessellate>1</tessellate><coordinates>").append(f.pts.joinToString(" ") { xyz(it) }).append("</coordinates></LineString>")
+                    else -> sb.append("<Polygon><outerBoundaryIs><LinearRing><coordinates>").append((f.pts + f.pts[0]).joinToString(" ") { xyz(it) })
                         .append("</coordinates></LinearRing></outerBoundaryIs></Polygon>")
                 }
                 sb.append("</Placemark>\n")
@@ -127,6 +153,54 @@ object Export {
         sb.append("</Document></kml>\n")
         return sb.toString()
     }
+
+    /** KMZ with the photos inside, so they open in Google Earth on any computer. */
+    fun kmz(list: List<XF>, title: String, out: java.io.OutputStream) {
+        val z = ZipOutputStream(out)
+        z.add("doc.kml", kml(list, title, true).toByteArray())
+        for (n in list.flatMap { it.photos }.distinct()) { val f = Db.photoFile(n); if (f.length() > 0) z.add("photos/$n", f.readBytes()) }
+        z.finish(); z.flush()
+    }
+
+    /** One ZIP for the office: KMZ, DXF, tables, shapefiles and the photos named after their points. */
+    fun everything(list: List<XF>, title: String, crs: Crs, textH: Double, out: java.io.OutputStream) {
+        val z = ZipOutputStream(out)
+        val k = ByteArrayOutputStream(); kmz(list, title, k)
+        z.add("project.kmz", k.toByteArray())
+        z.add("project.dxf", dxf(list, crs, textH).toByteArray())
+        z.add("points-PNEZD.txt", pnezd(list, crs).toByteArray())
+        z.add("table.csv", csv(list, crs).toByteArray())
+        z.add("project.geojson", geojson(list).toByteArray())
+        z.add("shapefiles.zip", shapefileZip(list, crs))
+        val used = HashSet<String>()
+        for (f in list) f.photos.forEachIndexed { i, n ->
+            val src = Db.photoFile(n)
+            if (src.length() > 0) {
+                val base = f.name.replace(Regex("[\\\\/:*?\"<>|\\x00-\\x1F.]"), "_").ifBlank { "photo" }
+                var nm = "$base-${i + 1}.jpg"; var q = 2
+                while (!used.add(nm)) nm = "$base-${i + 1}-${q++}.jpg"
+                z.add("photos/$nm", src.readBytes())
+            }
+        }
+        z.finish(); z.flush()
+    }
+
+    /** Point number, northing, easting, height, description: imports straight into Civil 3D and total stations. */
+    fun pnezd(list: List<XF>, crs: Crs): String {
+        val c = if (crs.metric) crs else bestCrs(list)
+        fun safe(s: String) = s.replace(',', ' ').replace('\n', ' ').replace('\r', ' ')
+        val sb = StringBuilder()
+        for (f in list) if (f.type == 0) {
+            val xy = c.xy(f.pts[0]); val z = f.pts[0].alt
+            sb.append(safe(f.name)).append(',').append(f3(xy[1])).append(',').append(f3(xy[0])).append(',').append(f3(if (z.isNaN()) 0.0 else z)).append(',')
+                .append(safe(listOf(f.code, f.desc, if (z.isNaN()) "NO-HEIGHT" else "").filter { it.isNotBlank() }.joinToString(" "))).append("\r\n")
+        }
+        return sb.toString()
+    }
+
+    fun gpx(list: List<XF>): String = Files.gpx(
+        list.filter { it.type == 0 }.map { Pt(0, it.name, listOf(it.code, it.desc).filter { s -> s.isNotBlank() }.joinToString(" · "), 4, it.pts[0].lat, it.pts[0].lon, it.pts[0].alt, it.time) },
+        list.filter { it.type > 0 }.map { f -> Trk(0, f.name, 0, f.time, f.time, 0.0, 0.0, 0, f.pts.size, true) to (if (f.type == 2) f.pts + f.pts[0] else f.pts).map { TP(it.lat, it.lon, it.alt, f.time) } })
 
     // ---------------------------------------------------------------- CSV (every vertex, with UTM)
     private fun q(s: String) = if (s.contains(',') || s.contains('"') || s.contains('\n')) "\"" + s.replace("\"", "\"\"") + "\"" else s
@@ -156,7 +230,14 @@ object Export {
     }
 
     // ---------------------------------------------------------------- DXF (AutoCAD R12, one CAD layer per survey layer)
-    private fun cadLayer(s: String) = s.uppercase(Locale.US).replace(Regex("[^A-Z0-9_-]"), "_").ifBlank { "0" }.take(31)
+    private fun cadLayer(s: String) = s.uppercase(Locale.US).replace(Regex("[^A-Z0-9_-]"), "_").ifBlank { "0" }.take(26)
+
+    /** Old DXF is plain ASCII: other letters (Nepali, é…) as \\U+XXXX, which AutoCAD shows correctly. */
+    private fun cadText(s: String): String {
+        val sb = StringBuilder()
+        for (ch in s) if (ch < ' ') sb.append(' ') else if (ch.code > 126) sb.append(String.format("\\U+%04X", ch.code)) else sb.append(ch)
+        return sb.toString()
+    }
 
     fun dxf(list: List<XF>, crs: Crs, textH: Double): String {
         val sb = StringBuilder()
@@ -164,10 +245,10 @@ object Export {
         fun num(v: Double) = String.format(Locale.US, "%.4f", v)
         val layers = list.map { cadLayer(it.layer) }.distinct()
         g(0, "SECTION"); g(2, "HEADER"); g(9, "\$ACADVER"); g(1, "AC1009"); g(0, "ENDSEC")
-        g(0, "SECTION"); g(2, "TABLES"); g(0, "TABLE"); g(2, "LAYER"); g(70, layers.size * 2 + 1)
+        g(0, "SECTION"); g(2, "TABLES"); g(0, "TABLE"); g(2, "LAYER"); g(70, layers.size * 3 + 1)
         val colors = intArrayOf(1, 5, 3, 2, 6, 4, 30, 8)
         layers.forEachIndexed { i, l ->
-            for (name in listOf(l, l + "_TEXT")) { g(0, "LAYER"); g(2, name); g(70, 0); g(62, if (name.endsWith("_TEXT")) 7 else colors[i % colors.size]); g(6, "CONTINUOUS") }
+            for (name in listOf(l, l + "_TEXT", l + "_ELEV")) { g(0, "LAYER"); g(2, name); g(70, 0); g(62, if (name == l) colors[i % colors.size] else if (name.endsWith("_ELEV")) 8 else 7); g(6, "CONTINUOUS") }
         }
         g(0, "ENDTAB"); g(0, "ENDSEC")
         g(0, "SECTION"); g(2, "ENTITIES")
@@ -187,7 +268,10 @@ object Export {
                 val off = if (crs.metric) textH * 0.6 else textH * 0.6 / 111000
                 val h = if (crs.metric) textH else textH / 111000
                 g(0, "TEXT"); g(8, l + "_TEXT"); g(10, num(cx + off)); g(20, num(cy + off)); g(30, "0.0"); g(40, num(h))
-                g(1, (f.name + if (f.code.isNotBlank()) " " + f.code else "").replace('\n', ' '))
+                g(1, cadText(f.name + if (f.code.isNotBlank()) " " + f.code else ""))
+                if (f.type == 0 && !f.pts[0].alt.isNaN()) {
+                    g(0, "TEXT"); g(8, l + "_ELEV"); g(10, num(cx + off)); g(20, num(cy - off - h)); g(30, "0.0"); g(40, num(h)); g(1, String.format(Locale.US, "%.2f", f.pts[0].alt))
+                }
             }
         }
         g(0, "ENDSEC"); g(0, "EOF")
@@ -310,57 +394,3 @@ object Export {
     }
 }
 
-// ---------------------------------------------------------------- export screen
-fun MainActivity.exportDialog() {
-    var incSurvey = true; var incPlaces = false; var incTracks = false; var incFiles = false
-    var crsMode = Store.int("expCrs", 1)   // 0 = WGS84, 1 = UTM
-    val col = vbox().apply { setPadding(dp(18), dp(8), dp(18), dp(8)) }
-    val info = label("", 14f, C.SUB)
-    val inc = hbox(); val crsRow = hbox()
-    fun draw() {
-        inc.removeAllViews(); crsRow.removeAllViews()
-        inc.addView(chip("📐 Survey (${Survey.features.size})", incSurvey) { incSurvey = !incSurvey; draw() })
-        inc.addView(chip("⭐ Places (${Db.points.size})", incPlaces) { incPlaces = !incPlaces; draw() })
-        inc.addView(chip("🥾 Tracks (${Db.tracks.size})", incTracks) { incTracks = !incTracks; draw() })
-        val inFiles = KmlLayers.list.filter { it.shown }.sumOf { it.doc?.items?.size ?: 0 }
-        if (inFiles > 0) inc.addView(chip("📄 KML files ($inFiles)", incFiles) { incFiles = !incFiles; draw() })
-        val list = Export.collect(incSurvey, incPlaces, incTracks, incFiles)
-        val best = Export.bestCrs(list)
-        crsRow.addView(chip("UTM zone ${best.zone}${if (best.south) "S" else "N"} (metres)", crsMode == 1) { crsMode = 1; Store.setInt("expCrs", 1); draw() })
-        crsRow.addView(chip("WGS84 lat/lon", crsMode == 0) { crsMode = 0; Store.setInt("expCrs", 0); draw() })
-        val all = list.flatMap { it.pts }
-        val cLon = if (all.isEmpty()) 84.0 else all.sumOf { it.lon } / all.size
-        crsRow.addView(chip("Nepal MUTM ${Geo.mutmCm(cLon)}°E (Nagarkot)", crsMode == 2) { crsMode = 2; Store.setInt("expCrs", 2); draw() })
-        info.text = "${list.size} features. Use UTM or Nepal MUTM for AutoCAD (real metres). GeoJSON and KML are always WGS84. CSV always has lat/lon, UTM and (in Nepal) MUTM."
-    }
-    col.addView(label("Include", 14f, C.SUB, true))
-    col.addView(HorizontalScrollView(this).apply { addView(inc) })
-    col.addView(label("Coordinates", 14f, C.SUB, true).lin(t = dp(10)))
-    col.addView(HorizontalScrollView(this).apply { addView(crsRow) })
-    col.addView(info.lin(t = dp(8)))
-    draw()
-    val formats = listOf(
-        "Shapefile .zip (QGIS, ArcGIS)", "DXF (AutoCAD, Civil 3D)", "GeoJSON (QGIS, web)", "KML (Google Earth)", "CSV with UTM (Excel)", "KMZ (Google Earth, small file)")
-    for ((i, fmt) in formats.withIndex()) col.addView(button(fmt, C.CARD2, C.ACCENT) {
-        val list = Export.collect(incSurvey, incPlaces, incTracks, incFiles)
-        if (list.isEmpty()) { toast("Nothing to export"); return@button }
-        val pts = list.flatMap { it.pts }
-        val crs = when (crsMode) {
-            1 -> Export.bestCrs(list)
-            2 -> Crs(0, false, Geo.mutmCm(pts.sumOf { it.lon } / pts.size))
-            else -> Crs(0, false)
-        }
-        val d = dayKey()
-        when (i) {
-            0 -> exportBytes("YogiMap-$d-shp.zip", "application/zip", Export.shapefileZip(list, crs))
-            1 -> exportFile("YogiMap-$d.dxf", "application/dxf", Export.dxf(list, crs, Store.int("dxfText", 10) / 10.0))
-            2 -> exportFile("YogiMap-$d.geojson", "application/geo+json", Export.geojson(list))
-            3 -> exportFile("YogiMap-$d.kml", "application/vnd.google-earth.kml+xml", Export.kml(list))
-            4 -> exportFile("YogiMap-$d.csv", "text/csv", Export.csv(list, crs))
-            else -> exportBytes("YogiMap-$d.kmz", "application/vnd.google-earth.kmz", Kml.kmz(Export.kml(list)))
-        }
-    }.lin(t = dp(6)))
-    AlertDialog.Builder(this).setTitle("Export for GIS / AutoCAD")
-        .setView(android.widget.ScrollView(this).apply { addView(col) })
-        .setNegativeButton("Close", null).show()
-}

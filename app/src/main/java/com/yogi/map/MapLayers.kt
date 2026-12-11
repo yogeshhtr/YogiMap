@@ -126,6 +126,12 @@ object Styles {
     fun s2Source(year: Int) = UrlTiles("s2cloudless-$year", 0, 15, ".jpg", s2(year), emptyList(), "EOX")
     fun s2Credit(year: Int) = "Sentinel-2 cloudless – https://s2maps.eu by EOX IT Services GmbH (Contains modified Copernicus Sentinel data $year)"
 
+    private const val ESRI = "Powered by Esri · Esri, Vantor, Earthstar Geographics, and the GIS User Community"
+    /** Esri's public tiles, only as they are looked at: no bulk or look-ahead downloads. */
+    private fun esri(id: String, layer: String, ext: String) = UrlTiles(id, 0, 19, ext,
+        "https://services.arcgisonline.com/ArcGIS/rest/services/$layer/MapServer/tile/{z}/{y}/{x}?blankTile=false", emptyList(), "Esri",
+        TileSourcePolicy(4, TileSourcePolicy.FLAG_NO_BULK or TileSourcePolicy.FLAG_NO_PREVENTIVE))
+
     private val builtins: List<MapStyle> = listOf(
         // ---- open maps
         MapStyle("Standard", "OpenStreetMap", "Maps", UrlTiles("osm", 0, 19, ".png",
@@ -141,6 +147,9 @@ object Styles {
             "© OpenStreetMap contributors · Style: Humanitarian OSM Team, tiles by OpenStreetMap France"),
         // ---- open imagery
         MapStyle("Sentinel-2 satellite", "Whole world, cloud-free, 10 m (2024)", "Satellite & imagery", s2Source(2024), s2Credit(2024)),
+        MapStyle("Esri satellite", "Sharp photos of the whole world", "Satellite & imagery", esri("esri-imagery", "World_Imagery", ".jpg"), ESRI),
+        MapStyle("Esri satellite + names", "Sharp photos with places and borders", "Satellite & imagery", esri("esri-imagery", "World_Imagery", ".jpg"), ESRI,
+            labels = esri("esri-names", "Reference/World_Boundaries_and_Places", ".png")),
         MapStyle("USGS satellite (USA)", "Sharp aerial photos, United States only", "Satellite & imagery", UrlTiles("usgs-imagery", 0, 16, ".jpg",
             "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}", emptyList(), "USGS"),
             "USGS The National Map: Orthoimagery (public domain)"),

@@ -31,6 +31,10 @@ A clean, open map and field-survey app for Android, in the spirit of Apple Maps 
   - **GPS point averaging:** stand still for 5, 15, 30 or 60 s, or until you stop. Each reading is weighted by its accuracy and poor ones are dropped. It shows the accuracy of the average and the spread of the readings, and takes off a pole/antenna height.
   - Line and area corners come from the **crosshair**, a tap on the map, a quick GPS average, or **walk mode** (a corner every few metres).
   - Names are drawn on the map. Tap a feature to see its coordinates, length, area (m², ha, km², ropani, bigha) and height range.
+- **Projects for site visits (like SW Maps):** each project has its own points, lines, areas, layers, photos and tracks. Save a point where you stand with the blue 📍+ button, or tap the map and choose *Add to project*. Every point keeps its position, height and any number of photos.
+  - *Follow layout:* live chainage and left/right offset along any line, such as an alignment from a KML drawing.
+  - *Export a project:* KMZ with the photos inside, DXF, P,N,E,Z,D points for Civil 3D, Shapefile, CSV, GPX, GeoJSON, or everything in one ZIP. Save it or send it straight to WhatsApp or email.
+  - *Heights* are above sea level wherever the phone's GPS chip reports the geoid correction, even on older Android.
 - **Open KML and KMZ drawings** (Google Earth, AutoCAD, QGIS), from inside the app or from a file manager, WhatsApp or email. Each file is kept as a map layer you can show, hide, recolour, tap, copy to Survey or remove. KMZ ground pictures are shown too.
 - **Export for GIS and CAD:**
   - **KMZ** for Google Earth.
@@ -59,6 +63,7 @@ A clean, open map and field-survey app for Android, in the spirit of Apple Maps 
 | Cycle, Humanitarian | CyclOSM, HOT · tiles by OpenStreetMap France | |
 | Sentinel-2 | s2maps.eu by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2023), CC BY-NC-SA 4.0 | free for non-commercial use, with credit |
 | NASA | NASA EOSDIS GIBS | free, with credit |
+| Esri satellite | Esri World Imagery public tiles | Powered by Esri; Source: Esri, Vantor, Earthstar Geographics, and the GIS User Community. Esri's licence does not clearly cover keyless use in other apps, so treat it as personal use |
 | USGS | The National Map | public domain (USA only) |
 | Hiking / railways | waymarkedtrails.org, OpenRailwayMap (CC-BY-SA) | |
 | NASA satellite layers and events | NASA EOSDIS GIBS, NASA EONET | open, credit NASA |

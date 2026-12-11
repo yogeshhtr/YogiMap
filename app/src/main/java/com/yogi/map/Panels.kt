@@ -44,6 +44,7 @@ fun MainActivity.gpsPanel(): Unit = panel("My position") { b ->
     for (r in listOf(r9, r10, r11)) c.addView(r)
     b.addView(c)
     val acts = card()
+    acts.addView(button("📍 Save point in " + Projects.current().name) { quickPoint() }.lin(b = dp(6)))
     acts.addView(buttons(
         "⭐ Save here" to { val l = loc; if (l == null) toast("No GPS fix yet") else editPoint(null, l.latitude, l.longitude, if (l.hasAltitude()) l.altitude else Double.NaN) },
         "📋 Copy" to { loc?.let { copy(Geo.describe("", it.latitude, it.longitude, if (it.hasAltitude()) it.altitude else null)) } },
@@ -64,8 +65,7 @@ fun MainActivity.gpsPanel(): Unit = panel("My position") { b ->
             rMu.visibility = if (showMu) android.view.View.VISIBLE else android.view.View.GONE
             if (showMu) vMu.text = Geo.mutm(l.latitude, l.longitude)
             vAlt.text = if (!l.hasAltitude()) "–" else {
-                val msl = if (Build.VERSION.SDK_INT >= 34 && l.hasMslAltitude()) String.format(Locale.US, "%.0f m above sea", l.mslAltitudeMeters) else null
-                msl ?: String.format(Locale.US, "%.0f m (GPS)", l.altitude)
+                String.format(Locale.US, "%.0f m %s", Fix.alt(l), Fix.altKind(l))
             }
             val vacc = if (Build.VERSION.SDK_INT >= 26 && l.hasVerticalAccuracy()) String.format(Locale.US, " · height ±%.0f m", l.verticalAccuracyMeters) else ""
             vAcc.text = if (l.hasAccuracy()) String.format(Locale.US, "±%.0f m%s", l.accuracy, vacc) else "–"
@@ -113,6 +113,9 @@ fun MainActivity.showPoint(lat: Double, lon: Double, title: String, saved: Pt? =
         b.addView(k)
 
         val a = card()
+        a.addView(button("➕ Add to project: " + Projects.current().name) {
+            attributesDialog(null, 0, arrayListOf(SPt(lat, lon, saved?.alt ?: Double.NaN, Double.NaN, 0)), saved?.name ?: "")
+        }.lin(b = dp(6)))
         a.addView(buttons(
             (if (saved == null) "⭐ Save" else "✎ Edit") to { editPoint(saved, lat, lon, saved?.alt ?: Double.NaN) },
             "🧭 Route" to { routePanel(lat, lon, saved?.name ?: title) }))
@@ -426,7 +429,8 @@ fun MainActivity.toolsPanel(): Unit = panel("Tools") { b ->
         }
         b.addView(row.lin(l = dp(12), r = dp(12), b = dp(6)))
     }
-    tool("📐", "Survey", "Points, lines, areas for GIS and AutoCAD") { showTab(MainActivity.T_SURVEY) }
+    tool("📐", "Project (field survey)", "Points, photos, lines and tracks; export to KMZ, DXF, GIS") { showTab(MainActivity.T_SURVEY) }
+    tool("🎯", "Follow layout", "Chainage and offset along a design line") { layoutChooser() }
     tool("📏", "Measure distance and area", "Tap points on the map: length, area, ropani") { measurePanel() }
     tool("🧭", "Compass", "Bearing, back bearing, target, mils") { showTab(MainActivity.T_COMPASS) }
     tool("🔍", "Search places", "Find a town, shop, temple, address") { searchPanel("") }
@@ -615,6 +619,7 @@ fun MainActivity.settingsPanel(): Unit = panel("Settings") { b ->
         "• Search: Nominatim / OpenStreetMap\n" +
         "• Ground height: OpenTopoData, Open-Elevation\n" +
         "• Routes: FOSSGIS OSRM demo servers\n" +
+        "• Esri satellite: Powered by Esri. Source: Esri, Vantor, Earthstar Geographics, and the GIS User Community\n" +
         "• Satellite data: NASA GIBS / EONET, JRC Global Surface Water, USGS earthquakes\n" +
         "• Weather, river flow, air quality, rainfall: Open-Meteo (CC BY 4.0), GloFAS / Copernicus\n" +
         "• Terrain (3D and analysis): AWS Terrain Tiles (Mapzen; SRTM, GMTED, ETOPO1 and others)\n" +

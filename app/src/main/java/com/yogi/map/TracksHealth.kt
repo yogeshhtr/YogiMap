@@ -38,7 +38,7 @@ fun MainActivity.tracksPanel(): Unit = panel("Tracks") { b ->
             vSpd.text = String.format(Locale.US, "%.1f km/h", TrackService.speed * 3.6)
             vGain.text = String.format(Locale.US, "%.0f m", TrackService.gain)
             val f = TrackService.lastFix
-            vAlt.text = if (f != null && f.hasAltitude()) String.format(Locale.US, "%.0f m", f.altitude) else "–"
+            vAlt.text = if (f != null && f.hasAltitude()) String.format(Locale.US, "%.0f m %s", Fix.alt(f), Fix.altKind(f)) else "–"
         }
         live?.invoke()
     } else {
