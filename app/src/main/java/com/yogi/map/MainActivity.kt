@@ -59,6 +59,7 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
     lateinit var map: MapView
     val me = MeOverlay()
     lateinit var surveyOverlay: SurveyOverlay
+    private lateinit var kmlOverlay: KmlOverlay
     private lateinit var root: FrameLayout
     private lateinit var sheet: LinearLayout
     lateinit var body: LinearLayout
@@ -189,7 +190,7 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
         buildUi()
         tab = Store.int("tab3", 0).coerceIn(0, T_SETTINGS)
         showTab(tab)
-        handleIntent(intent)
+        if (savedInstanceState == null) handleIntent(intent)
 
         if (!hasLoc()) askLocation()
 
@@ -217,7 +218,11 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
 
     /** geo:lat,lon links from other apps. */
     private fun handleIntent(i: Intent?) {
-        val u = i?.data ?: return
+        if (i == null || i.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        @Suppress("DEPRECATION")
+        val sent: Uri? = if (i.action == Intent.ACTION_SEND) i.getParcelableExtra(Intent.EXTRA_STREAM) else null
+        val u = sent ?: i.data ?: return
+        if (u.scheme == "content" || u.scheme == "file") { openDataFile(u); return }
         if (u.scheme != "geo") return
         val s = u.schemeSpecificPart ?: return
         var m = Regex("(-?\\d+\\.?\\d*)\\s*,\\s*(-?\\d+\\.?\\d*)").find(s.substringBefore('?'))
@@ -276,6 +281,8 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
         }
         rotation = RotationGestureOverlay(map).apply { isEnabled = Store.bool("rotate", true) }
         surveyOverlay = SurveyOverlay(this)
+        kmlOverlay = KmlOverlay(this)
+        KmlLayers.init(this)
         for (o in Styles.overlays) if (overlayOn(o.id)) tileOverlays[o.id] = makeTiles(o.source, o.id == "relief")
         refreshPoints(false)
 
@@ -374,6 +381,9 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
         rebuildOverlays()
         layoutChrome()
         refreshTracks()
+        // opened KML/KMZ files are read again in the background
+        val saved = ArrayList(KmlLayers.list)
+        if (saved.isNotEmpty()) bg { for (k in saved) KmlLayers.load(k); ui { rebuildOverlays() } }
         drawCredit()
     }
 
@@ -560,6 +570,8 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
         o.addAll(tileOverlays.values)
         labelOverlay?.let { o.add(it) }
         temp["analysis"]?.let { o.addAll(it) }
+        for (k in KmlLayers.list) if (k.shown) o.addAll(k.pictures)
+        o.add(kmlOverlay)
         o.addAll(trackLines)
         liveLine?.let { o.add(it) }
         temp["route"]?.let { o.addAll(it) }
@@ -960,17 +972,7 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
                 } catch (e: Exception) { toast("Could not save: ${e.message}") }
                 pendingBytes = ByteArray(0)
             }
-            RES_IMPORT -> {
-                val u = data?.data ?: return
-                bg {
-                    val res = try {
-                        val txt = contentResolver.openInputStream(u)?.use { s -> s.bufferedReader().readText() } ?: ""
-                        if (importKind == "layers") { val n = Custom.import(txt); ui { toast(if (n > 0) "Added $n map layers" else "No XYZ layers found in that file"); if (n > 0) layersPanel() }; return@bg }
-                        Files.parse(txt)
-                    } catch (e: Exception) { null }
-                    ui { finishImport(res) }
-                }
-            }
+            RES_IMPORT -> openDataFile(data?.data ?: return, importKind == "layers")
             RES_CAMERA -> {
                 val f = cameraFile ?: return
                 bg { Photos.shrink(f); ui { if (f.exists() && f.length() > 0) photoTarget?.invoke(f.name) } }
@@ -985,6 +987,54 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
                     } catch (_: Exception) {}
                     ui { if (f.exists() && f.length() > 0) photoTarget?.invoke(f.name) else toast("Could not read that picture") }
                 }
+            }
+        }
+    }
+
+    private fun fileName(u: Uri): String {
+        try {
+            contentResolver.query(u, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                if (it.moveToFirst()) it.getString(0)?.let { n -> if (n.isNotBlank()) return n }
+            }
+        } catch (_: Exception) {}
+        return u.lastPathSegment?.substringAfterLast('/')?.ifBlank { null } ?: "File"
+    }
+
+    /** Opens a KML, KMZ, GPX, CSV or QGIS layer file, from the file picker, a file manager or another app. */
+    fun openDataFile(u: Uri, qgisLayers: Boolean = false) {
+        toast("Opening…")
+        bg {
+            var show: (() -> Unit)? = null
+            var err = ""
+            try {
+                val bytes = contentResolver.openInputStream(u)?.use { it.readBytes() } ?: throw java.io.IOException("The file could not be opened")
+                if (bytes.isEmpty()) throw java.io.IOException("The file is empty. If it is on Google Drive, download it to the phone first.")
+                if (Kml.isZip(bytes) || Kml.looksKml(bytes)) {
+                    val doc = Kml.open(bytes)
+                    val pics = KmlLayers.pictures(doc)
+                    val id = KmlLayers.idOf(bytes)
+                    val name = fileName(u)
+                    KmlLayers.write(id, bytes)
+                    show = { showKml(id, name, doc, pics) }
+                } else {
+                    val txt = Kml.decode(bytes)
+                    val n = if (qgisLayers || txt.contains("<xyztiles", true)) Custom.import(txt) else 0
+                    if (n > 0) show = { toast("Added $n map layers"); layersPanel() }
+                    else {
+                        val res = Files.parse(txt)
+                        if (res.points.isEmpty() && res.tracks.isEmpty())
+                            throw java.io.IOException("Yogi Map opens KML, KMZ, GPX and CSV files. Nothing it knows was found in this one.")
+                        show = { finishImport(res) }
+                    }
+                }
+            } catch (e: OutOfMemoryError) { err = "The file is too big for this phone's memory." }
+            catch (e: SecurityException) { err = "Android did not allow Yogi Map to read this file. Open it from Yogi Map instead: Tools → Open KML / KMZ." }
+            catch (e: Throwable) { err = e.message ?: "The file could not be read" }
+            val go = show; val why = err
+            ui {
+                if (isFinishing) return@ui
+                if (go != null) go()
+                else android.app.AlertDialog.Builder(this).setTitle("Could not open the file").setMessage(why).setPositiveButton("OK", null).show()
             }
         }
     }

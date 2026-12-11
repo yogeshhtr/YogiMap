@@ -34,9 +34,9 @@ jobs:
       - name: Build APK
         run: |
           set -o pipefail
-          if ! ./gradlew assembleRelease --stacktrace 2>&1 | tee build.log; then
+          if ! ./gradlew testReleaseUnitTest assembleRelease --stacktrace 2>&1 | tee build.log; then
             # show compile and lint errors as annotations on the run page
-            grep -E "^e: |: error:|Error: |What went wrong" -A2 build.log | head -40 | while IFS= read -r l; do echo "::error::$l"; done
+            grep -E "^e: |Test.* FAILED|AssertionError|: error:|Error: |What went wrong" -A2 build.log | head -40 | while IFS= read -r l; do echo "::error::$l"; done
             exit 1
           fi
 

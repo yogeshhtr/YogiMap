@@ -31,7 +31,9 @@ A clean, open map and field-survey app for Android, in the spirit of Apple Maps 
   - **GPS point averaging:** stand still for 5, 15, 30 or 60 s, or until you stop. Each reading is weighted by its accuracy and poor ones are dropped. It shows the accuracy of the average and the spread of the readings, and takes off a pole/antenna height.
   - Line and area corners come from the **crosshair**, a tap on the map, a quick GPS average, or **walk mode** (a corner every few metres).
   - Names are drawn on the map. Tap a feature to see its coordinates, length, area (m², ha, km², ropani, bigha) and height range.
+- **Open KML and KMZ drawings** (Google Earth, AutoCAD, QGIS), from inside the app or from a file manager, WhatsApp or email. Each file is kept as a map layer you can show, hide, recolour, tap, copy to Survey or remove. KMZ ground pictures are shown too.
 - **Export for GIS and CAD:**
+  - **KMZ** for Google Earth.
   - **Shapefile .zip** (points, lines and areas, with .prj and attributes) for QGIS and ArcGIS.
   - **DXF** for AutoCAD and Civil 3D: one CAD layer per survey layer, 3D points and polylines in UTM metres with name labels.
   - **GeoJSON** and **KML** for QGIS, the web and Google Earth.

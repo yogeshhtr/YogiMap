@@ -90,7 +90,8 @@ object Files {
     // ---------------- import ----------------
     class Result(val points: List<Pt>, val tracks: List<Pair<String, List<TP>>>)
 
-    fun parse(text: String): Result {
+    fun parse(raw: String): Result {
+        val text = raw.trimStart('\uFEFF', ' ', '\n', '\r', '\t')
         val head = text.take(2000).lowercase(Locale.US)
         return when {
             head.contains("<gpx") -> parseGpx(text)

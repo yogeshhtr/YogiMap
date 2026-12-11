@@ -65,7 +65,7 @@ class EarthActivity : Activity() {
 fun MainActivity.openEarth(lat: Double = Double.NaN, lon: Double = Double.NaN, zoom: Double = Double.NaN) {
     val c = map.mapCenter
     EarthActivity.geojson = try {
-        Export.geojson(Export.collect(true, true, false))
+        Export.geojson(Export.collect(true, true, false, true))
     } catch (_: Exception) { "{\"type\":\"FeatureCollection\",\"features\":[]}" }
     startActivity(Intent(this, EarthActivity::class.java)
         .putExtra("lat", if (lat.isNaN()) c.latitude else lat)

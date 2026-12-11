@@ -287,6 +287,16 @@ fun MainActivity.layersPanel() {
         toggle("⭐ My places", Store.bool("showPts", true)) { Store.setBool("showPts", it); refreshPoints() }
         toggle("🔄 Turn map with two fingers", Store.bool("rotate", true)) { Store.setBool("rotate", it); restartRotate(it) }
         b.addView(c)
+        val fc = card()
+        fc.addView(label("MY FILES (KML / KMZ)", 13f, C.SUB, true))
+        for (l in KmlLayers.list) {
+            val r = hbox()
+            r.addView(label("📄 " + l.name, 16f, C.ACCENT, true).apply { setOnClickListener { kmlPanel(l); zoomKml(l) } }.lin(0, WRAP, 1f))
+            r.addView(chip(if (l.shown) "On" else "Off", l.shown) { l.shown = !l.shown; KmlLayers.save(); rebuildOverlays(); layersPanel() })
+            fc.addView(r.lin(t = dp(6)))
+        }
+        fc.addView(button("📂 Open KML / KMZ file") { importFile() }.lin(t = dp(8)))
+        b.addView(fc)
         val ec = card()
         ec.addView(label("3D EARTH", 13f, C.SUB, true))
         ec.addView(label("A turning globe with real mountains in 3D, satellite pictures and your survey — like Google Earth, from open data.", 14f, C.SUB).lin(t = dp(4)))
@@ -429,7 +439,7 @@ fun MainActivity.toolsPanel(): Unit = panel("Tools") { b ->
     tool("🔍", "QuickMapServices", "Search the NextGIS catalogue of map layers, as in QGIS") { qmsPanel() }
     tool("🌍", "3D Earth", "Globe with 3D mountains and satellite pictures") { openEarth() }
     tool("🛰", "Satellite data", "Daily images, floods, NDVI, weather, river flow, catchments") { showTab(MainActivity.T_SAT) }
-    tool("📥", "Import GPX / KML / CSV", "Places and tracks from other apps") { importFile() }
+    tool("📂", "Open KML / KMZ, GPX or CSV", "Drawings from Google Earth, AutoCAD, QGIS; places and tracks") { importFile() }
     tool("📤", "Export for GIS / AutoCAD", "Shapefile, DXF, GeoJSON, KML, CSV") { exportDialog() }
     tool("🌏", "Open in Google Earth app", "Your survey, places and tracks as KML") { openInGoogleEarth() }
     tool("💧", "Catchment (watershed)", "Area draining to the map centre, Tc, export") { val c = map.mapCenter; catchmentPanel(c.latitude, c.longitude) }

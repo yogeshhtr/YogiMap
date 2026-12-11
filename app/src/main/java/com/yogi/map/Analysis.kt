@@ -22,7 +22,8 @@ import kotlin.math.sqrt
 
 /** A picture laid on the map between two corners (catchments, change maps). */
 class BitmapOverlay(private val bmp: Bitmap, private val north: Double, private val west: Double,
-                    private val south: Double, private val east: Double) : Overlay() {
+                    private val south: Double, private val east: Double,
+                    /** Degrees anticlockwise, as in KML. */ private val turn: Float = 0f) : Overlay() {
     private val p1 = Point(); private val p2 = Point()
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val r = RectF()
@@ -31,7 +32,8 @@ class BitmapOverlay(private val bmp: Bitmap, private val north: Double, private 
         val pj = map.projection
         pj.toPixels(GeoPoint(north, west), p1); pj.toPixels(GeoPoint(south, east), p2)
         r.set(p1.x.toFloat(), p1.y.toFloat(), p2.x.toFloat(), p2.y.toFloat())
-        c.drawBitmap(bmp, null, r, paint)
+        if (turn == 0f) c.drawBitmap(bmp, null, r, paint)
+        else { c.save(); c.rotate(-turn, r.centerX(), r.centerY()); c.drawBitmap(bmp, null, r, paint); c.restore() }
     }
 }
 

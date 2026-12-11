@@ -53,8 +53,9 @@ object Export {
     private fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
     private fun jstr(s: String) = org.json.JSONObject.quote(s)
 
-    fun collect(survey: Boolean, places: Boolean, tracks: Boolean): List<XF> {
+    fun collect(survey: Boolean, places: Boolean, tracks: Boolean, files: Boolean = false): List<XF> {
         val out = ArrayList<XF>()
+        if (files) out.addAll(KmlLayers.features())
         if (survey) for (f in Survey.features) out.add(XF(f.name, f.code, f.layer, f.desc, f.type, f.pts, f.time))
         if (places) for (p in Db.points) out.add(XF(p.name, Cat.name(p.cat), "Places", p.note, 0, listOf(SPt(p.lat, p.lon, p.alt, Double.NaN, 0)), p.time))
         if (tracks) for (tr in Db.tracks) {
@@ -311,7 +312,7 @@ object Export {
 
 // ---------------------------------------------------------------- export screen
 fun MainActivity.exportDialog() {
-    var incSurvey = true; var incPlaces = false; var incTracks = false
+    var incSurvey = true; var incPlaces = false; var incTracks = false; var incFiles = false
     var crsMode = Store.int("expCrs", 1)   // 0 = WGS84, 1 = UTM
     val col = vbox().apply { setPadding(dp(18), dp(8), dp(18), dp(8)) }
     val info = label("", 14f, C.SUB)
@@ -321,7 +322,9 @@ fun MainActivity.exportDialog() {
         inc.addView(chip("📐 Survey (${Survey.features.size})", incSurvey) { incSurvey = !incSurvey; draw() })
         inc.addView(chip("⭐ Places (${Db.points.size})", incPlaces) { incPlaces = !incPlaces; draw() })
         inc.addView(chip("🥾 Tracks (${Db.tracks.size})", incTracks) { incTracks = !incTracks; draw() })
-        val list = Export.collect(incSurvey, incPlaces, incTracks)
+        val inFiles = KmlLayers.list.filter { it.shown }.sumOf { it.doc?.items?.size ?: 0 }
+        if (inFiles > 0) inc.addView(chip("📄 KML files ($inFiles)", incFiles) { incFiles = !incFiles; draw() })
+        val list = Export.collect(incSurvey, incPlaces, incTracks, incFiles)
         val best = Export.bestCrs(list)
         crsRow.addView(chip("UTM zone ${best.zone}${if (best.south) "S" else "N"} (metres)", crsMode == 1) { crsMode = 1; Store.setInt("expCrs", 1); draw() })
         crsRow.addView(chip("WGS84 lat/lon", crsMode == 0) { crsMode = 0; Store.setInt("expCrs", 0); draw() })
@@ -337,9 +340,9 @@ fun MainActivity.exportDialog() {
     col.addView(info.lin(t = dp(8)))
     draw()
     val formats = listOf(
-        "Shapefile .zip (QGIS, ArcGIS)", "DXF (AutoCAD, Civil 3D)", "GeoJSON (QGIS, web)", "KML (Google Earth)", "CSV with UTM (Excel)")
+        "Shapefile .zip (QGIS, ArcGIS)", "DXF (AutoCAD, Civil 3D)", "GeoJSON (QGIS, web)", "KML (Google Earth)", "CSV with UTM (Excel)", "KMZ (Google Earth, small file)")
     for ((i, fmt) in formats.withIndex()) col.addView(button(fmt, C.CARD2, C.ACCENT) {
-        val list = Export.collect(incSurvey, incPlaces, incTracks)
+        val list = Export.collect(incSurvey, incPlaces, incTracks, incFiles)
         if (list.isEmpty()) { toast("Nothing to export"); return@button }
         val pts = list.flatMap { it.pts }
         val crs = when (crsMode) {
@@ -353,7 +356,8 @@ fun MainActivity.exportDialog() {
             1 -> exportFile("YogiMap-$d.dxf", "application/dxf", Export.dxf(list, crs, Store.int("dxfText", 10) / 10.0))
             2 -> exportFile("YogiMap-$d.geojson", "application/geo+json", Export.geojson(list))
             3 -> exportFile("YogiMap-$d.kml", "application/vnd.google-earth.kml+xml", Export.kml(list))
-            else -> exportFile("YogiMap-$d.csv", "text/csv", Export.csv(list, crs))
+            4 -> exportFile("YogiMap-$d.csv", "text/csv", Export.csv(list, crs))
+            else -> exportBytes("YogiMap-$d.kmz", "application/vnd.google-earth.kmz", Kml.kmz(Export.kml(list)))
         }
     }.lin(t = dp(6)))
     AlertDialog.Builder(this).setTitle("Export for GIS / AutoCAD")
