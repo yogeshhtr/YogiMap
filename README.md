@@ -32,6 +32,7 @@ A clean, open map and field-survey app for Android, in the spirit of Apple Maps 
   - Line and area corners come from the **crosshair**, a tap on the map, a quick GPS average, or **walk mode** (a corner every few metres).
   - Names are drawn on the map. Tap a feature to see its coordinates, length, area (m², ha, km², ropani, bigha) and height range.
 - **Projects for site visits (like SW Maps):** each project has its own points, lines, areas, layers, photos and tracks. Save a point where you stand with the blue 📍+ button, or tap the map and choose *Add to project*. Every point keeps its position, height and any number of photos.
+  - *Videos and voice notes:* record a video or a voice note on any point. Videos are made smaller on the phone (480p, about 8 MB a minute, or 720p). KMZ, KML, DXF, CSV and Shapefile show each file's name at its point; the project ZIP holds the files and an `OPEN-ME.html` page that plays them.
   - *Follow layout:* live chainage and left/right offset along any line, such as an alignment from a KML drawing.
   - *Export a project:* KMZ with the photos inside, DXF, P,N,E,Z,D points for Civil 3D, Shapefile, CSV, GPX, GeoJSON, or everything in one ZIP. Save it or send it straight to WhatsApp or email.
   - *Heights* are above sea level wherever the phone's GPS chip reports the geoid correction, even on older Android.

@@ -12,52 +12,6 @@ import android.widget.ScrollView
 import java.io.File
 import java.util.Locale
 
-/** Small helpers for point photos: kept at most 1600 px to save space. */
-object Photos {
-    /** A feature's photos, stored as "a.jpg|b.jpg". */
-    fun names(s: String): List<String> = s.split('|').filter { it.isNotBlank() }
-
-    fun shrink(f: File) {
-        try {
-            val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(f.path, o)
-            if (o.outWidth <= 0) return
-            var sample = 1
-            while (maxOf(o.outWidth, o.outHeight) / (sample * 2) >= 1600) sample *= 2
-            if (sample == 1 && f.length() < 900_000) return
-            val bmp = BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return
-            f.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 85, it) }
-            bmp.recycle()
-        } catch (_: Throwable) {}
-    }
-
-    fun thumb(f: File, maxPx: Int): Bitmap? = try {
-        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(f.path, o)
-        var sample = 1
-        while (maxOf(o.outWidth, o.outHeight) / (sample * 2) >= maxPx) sample *= 2
-        BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = sample })
-    } catch (_: Throwable) { null }
-
-    fun show(a: MainActivity, parent: LinearLayout, name: String) {
-        val f = Db.photoFile(name)
-        if (!f.exists()) return
-        val iv = ImageView(a).apply {
-            scaleType = ImageView.ScaleType.CENTER_CROP
-            background = rounded(C.CARD2, a.dpf(14f))
-            clipToOutline = true
-        }
-        parent.addView(iv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, a.dp(200)).also { it.setMargins(a.dp(12), a.dp(5), a.dp(12), a.dp(5)) })
-        bg { val b = thumb(f, 900); ui { if (b != null) iv.setImageBitmap(b) } }
-        iv.setOnClickListener {
-            try {
-                val uri = androidx.core.content.FileProvider.getUriForFile(a, "com.yogi.map.files", f)
-                a.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(uri, "image/jpeg")
-                    .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION))
-            } catch (_: Exception) {}
-        }
-    }
-}
 
 // ---------------------------------------------------------------- places list
 fun MainActivity.placesPanel(): Unit = panel("My places") { b ->

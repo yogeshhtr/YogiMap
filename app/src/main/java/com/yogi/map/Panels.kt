@@ -583,6 +583,10 @@ fun MainActivity.settingsPanel(): Unit = panel("Settings") { b ->
     s.addView(buttons(String.format(java.util.Locale.US, "Pole height: %.2f m", Survey.pole) to { poleDialog() }).lin(t = dp(8)))
     s.addView(label("For best results: let the GPS settle for a minute outdoors, average 30–60 s per point, and keep the phone still. Phone GPS is usually ±2–5 m; heights are less accurate than positions.", 13f, C.SUB).lin(t = dp(8)))
 
+    val vq = section("VIDEOS ON POINTS")
+    row(vq, "Make videos smaller after saving", listOf("Small (480p)", "Better (720p)", "Leave as recorded"), Videos.quality.coerceIn(0, 2)) { Store.setInt("videoQ", it) }
+    vq.addView(label("About 8 MB a minute for Small and 16 MB for Better; phones often record 100 MB or more a minute. It runs while Yogi Map is open.", 13f, C.SUB).lin(t = dp(6)))
+
     val o = section("OFFLINE MAPS")
     val sizes = listOf(200, 500, 1000, 2000)
     row(o, "Storage for map areas you have viewed", sizes.map { if (it < 1000) "$it MB" else "${it / 1000} GB" },

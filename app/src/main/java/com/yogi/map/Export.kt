@@ -82,6 +82,7 @@ object Export {
     // ---------------------------------------------------------------- GeoJSON (always WGS84, RFC 7946)
     fun geojson(list: List<XF>): String {
         val sb = StringBuilder("{\"type\":\"FeatureCollection\",\"features\":[\n")
+        val names = mediaNames(list)
         list.forEachIndexed { i, f ->
             if (i > 0) sb.append(",\n")
             fun c(p: SPt) = "[" + f6(p.lon) + "," + f6(p.lat) + (if (!p.alt.isNaN()) "," + f3(p.alt) else "") + "]"
@@ -94,6 +95,7 @@ object Export {
             sb.append("\"name\":").append(jstr(f.name)).append(",\"code\":").append(jstr(f.code))
                 .append(",\"layer\":").append(jstr(f.layer)).append(",\"desc\":").append(jstr(f.desc))
                 .append(",\"time\":").append(jstr(t(f.time)))
+            if (f.photos.isNotEmpty()) sb.append(",\"media\":").append(jstr(f.photos.joinToString("; ") { names[it] ?: it }))
             if (f.type == 0) {
                 val p = f.pts[0]
                 if (!p.acc.isNaN()) sb.append(",\"acc_m\":").append(f3(p.acc))
@@ -110,12 +112,40 @@ object Export {
     // ---------------------------------------------------------------- KML (WGS84)
     private fun kcol(c: Int, alpha: Int) = String.format("%02x%02x%02x%02x", alpha, c and 255, (c shr 8) and 255, (c shr 16) and 255)
 
-    /** The balloon shown in Google Earth. */
-    private fun balloon(f: XF, photoDir: Boolean): String {
+    /** File names for photos, videos and voice notes in exports: "P001-1.jpg", "P001-2.mp4"… (original name → export name). */
+    fun mediaNames(list: List<XF>): Map<String, String> {
+        val out = LinkedHashMap<String, String>()
+        val used = HashSet<String>()
+        for (f in list) f.photos.forEachIndexed { i, n ->
+            if (n !in out) {
+                val base = f.name.replace(Regex("[\\\\/:*?\"<>|#%&'\\x00-\\x1F.]"), "_").trim().ifBlank { "point" }
+                val ext = n.substringAfterLast('.', "jpg")
+                var nm = "$base-${i + 1}.$ext"; var q = 2
+                while (!used.add(nm.lowercase(Locale.US))) nm = "$base-${i + 1}-${q++}.$ext"
+                out[n] = nm
+            }
+        }
+        return out
+    }
+
+    /** The balloon shown in Google Earth. withFiles: 0 = names only, 1 = photos inside the KMZ, 2 = everything in a media folder beside the KML. */
+    private fun balloon(f: XF, names: Map<String, String>, withFiles: Int): String {
         val sb = StringBuilder()
-        if (photoDir) for (n in f.photos) sb.append("<img src=\"photos/").append(esc(n)).append("\" width=\"420\"/><br/>")
+        for (n in f.photos) {
+            val m = names[n] ?: n
+            if (Photos.isPhoto(n) && withFiles > 0) sb.append("<img src=\"media/").append(esc(m)).append("\" width=\"420\"/><br/>")
+            else {
+                val what = if (Photos.isVideo(n)) "🎬 Video: " else if (Photos.isVoice(n)) "🎤 Voice note: " else "📷 Photo: "
+                if (withFiles == 2) sb.append("<p><a href=\"media/").append(esc(m)).append("\">").append(what).append(esc(m)).append("</a></p>")
+                else sb.append("<p>").append(what).append("media/").append(esc(m)).append(" (in the project ZIP)</p>")
+            }
+        }
         if (f.desc.isNotBlank()) sb.append("<p>").append(esc(f.desc).replace("\n", "<br/>")).append("</p>")
-        sb.append("<table>")
+        return sb.append(table(f)).toString().replace("]]>", "]] >")
+    }
+
+    private fun table(f: XF): String {
+        val sb = StringBuilder("<table>")
         fun row(k: String, v: String) { if (v.isNotBlank()) sb.append("<tr><td><b>").append(k).append("</b></td><td>").append(esc(v)).append("</td></tr>") }
         row("Code", f.code); row("Layer", f.layer)
         if (f.type == 0) {
@@ -127,15 +157,16 @@ object Export {
         } else row("Length", String.format(Locale.US, "%.2f m", len(f)))
         if (f.type == 2) row("Area", String.format(Locale.US, "%.2f m²", area(f)))
         row("Time", t(f.time))
-        return sb.append("</table>").toString().replace("]]>", "]] >")
+        return sb.append("</table>").toString()
     }
 
-    fun kml(list: List<XF>, title: String = "Yogi Map", photoDir: Boolean = false): String {
+    fun kml(list: List<XF>, title: String = "Yogi Map", withFiles: Int = 0): String {
+        val names = mediaNames(list)
         val sb = StringBuilder("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<kml xmlns=\"http://www.opengis.net/kml/2.2\"><Document><name>").append(esc(title)).append("</name>\n")
         for ((layer, fs) in list.groupBy { it.layer }) {
             sb.append("<Folder><name>").append(esc(layer)).append("</name>\n")
             for (f in fs) {
-                sb.append("<Placemark><name>").append(esc(f.name)).append("</name><description><![CDATA[").append(balloon(f, photoDir)).append("]]></description>")
+                sb.append("<Placemark><name>").append(esc(f.name)).append("</name><description><![CDATA[").append(balloon(f, names, withFiles)).append("]]></description>")
                 val c = if (f.color != 0) f.color else 0xFFFF2D55.toInt()
                 sb.append("<Style><IconStyle><color>").append(kcol(c, 255)).append("</color><Icon><href>http://maps.google.com/mapfiles/kml/paddle/wht-blank.png</href></Icon></IconStyle><LineStyle><color>")
                     .append(kcol(c, 255)).append("</color><width>3</width></LineStyle><PolyStyle><color>").append(kcol(c, 80)).append("</color></PolyStyle></Style>")
@@ -154,35 +185,56 @@ object Export {
         return sb.toString()
     }
 
-    /** KMZ with the photos inside, so they open in Google Earth on any computer. */
+    /** KMZ with the photos inside, so they open in Google Earth on any computer. Google Earth cannot play videos from a KMZ, so those are named. */
     fun kmz(list: List<XF>, title: String, out: java.io.OutputStream) {
         val z = ZipOutputStream(out)
-        z.add("doc.kml", kml(list, title, true).toByteArray())
-        for (n in list.flatMap { it.photos }.distinct()) { val f = Db.photoFile(n); if (f.length() > 0) z.add("photos/$n", f.readBytes()) }
+        z.add("doc.kml", kml(list, title, 1).toByteArray())
+        for ((n, m) in mediaNames(list)) if (Photos.isPhoto(n)) z.file("media/$m", Db.photoFile(n))
         z.finish(); z.flush()
     }
 
-    /** One ZIP for the office: KMZ, DXF, tables, shapefiles and the photos named after their points. */
-    fun everything(list: List<XF>, title: String, crs: Crs, textH: Double, out: java.io.OutputStream) {
+    private fun ZipOutputStream.file(name: String, f: java.io.File) {
+        if (f.length() <= 0) return
+        putNextEntry(ZipEntry(name)); f.inputStream().use { it.copyTo(this) }; closeEntry()
+    }
+
+    /** One ZIP for the office: a page that plays everything, KML, KMZ, DXF, tables, shapefiles, and the photos, videos and voice notes. */
+    fun everything(list: List<XF>, title: String, crs: Crs, textH: Double, tmpDir: java.io.File, out: java.io.OutputStream) {
         val z = ZipOutputStream(out)
-        val k = ByteArrayOutputStream(); kmz(list, title, k)
-        z.add("project.kmz", k.toByteArray())
+        z.add("OPEN-ME.html", report(list, title).toByteArray())
+        z.add("project.kml", kml(list, title, 2).toByteArray())
+        val tmp = java.io.File.createTempFile("export", ".kmz", tmpDir)
+        try { tmp.outputStream().use { kmz(list, title, it) }; z.file("project.kmz", tmp) } finally { tmp.delete() }
         z.add("project.dxf", dxf(list, crs, textH).toByteArray())
         z.add("points-PNEZD.txt", pnezd(list, crs).toByteArray())
         z.add("table.csv", csv(list, crs).toByteArray())
         z.add("project.geojson", geojson(list).toByteArray())
         z.add("shapefiles.zip", shapefileZip(list, crs))
-        val used = HashSet<String>()
-        for (f in list) f.photos.forEachIndexed { i, n ->
-            val src = Db.photoFile(n)
-            if (src.length() > 0) {
-                val base = f.name.replace(Regex("[\\\\/:*?\"<>|\\x00-\\x1F.]"), "_").ifBlank { "photo" }
-                var nm = "$base-${i + 1}.jpg"; var q = 2
-                while (!used.add(nm)) nm = "$base-${i + 1}-${q++}.jpg"
-                z.add("photos/$nm", src.readBytes())
-            }
-        }
+        for ((n, m) in mediaNames(list)) z.file("media/$m", Db.photoFile(n))
         z.finish(); z.flush()
+    }
+
+    /** A plain web page (no internet needed): every point with its position, photos, videos and voice notes. */
+    fun report(list: List<XF>, title: String): String {
+        val names = mediaNames(list)
+        val sb = StringBuilder("<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>").append(esc(title)).append("</title><style>")
+            .append("body{font:16px/1.45 sans-serif;margin:0;background:#f2f2f7;color:#1c1c1e}main{max-width:820px;margin:auto;padding:16px}article{background:#fff;border-radius:14px;padding:16px;margin:14px 0}")
+            .append("h1{margin:8px 0}h2{margin:0 0 6px}img,video{max-width:100%;max-height:70vh;border-radius:10px;display:block;margin:10px 0}audio{width:100%;margin:10px 0}small{color:#6c6c70}</style></head><body><main><h1>")
+            .append(esc(title)).append("</h1><small>").append(list.size).append(" items · made with Yogi Map. Unzip the whole ZIP first, so that the photos and videos show here.</small>")
+        for (f in list.sortedBy { it.type }) {
+            sb.append("<article><h2>").append(esc(f.name)).append("</h2>").append(table(f))
+            if (f.desc.isNotBlank()) sb.append("<p>").append(esc(f.desc).replace("\n", "<br>")).append("</p>")
+            if (f.type == 0) sb.append("<p><a href=\"").append(esc(Geo.osmLink(f.pts[0].lat, f.pts[0].lon))).append("\">Show on a map</a></p>")
+            for (n in f.photos) {
+                val m = "media/" + esc(names[n] ?: n)
+                if (Photos.isVideo(n)) sb.append("<video controls preload=\"metadata\" src=\"").append(m).append("\"></video>")
+                else if (Photos.isVoice(n)) sb.append("<audio controls src=\"").append(m).append("\"></audio>")
+                else sb.append("<img loading=\"lazy\" src=\"").append(m).append("\">")
+                sb.append("<small>").append(esc(names[n] ?: n)).append("</small>")
+            }
+            sb.append("</article>")
+        }
+        return sb.append("</main></body></html>").toString()
     }
 
     /** Point number, northing, easting, height, description: imports straight into Civil 3D and total stations. */
@@ -206,7 +258,8 @@ object Export {
     private fun q(s: String) = if (s.contains(',') || s.contains('"') || s.contains('\n')) "\"" + s.replace("\"", "\"\"") + "\"" else s
 
     fun csv(list: List<XF>, crs: Crs): String {
-        val sb = StringBuilder("name,code,layer,type,vertex,latitude,longitude,easting,northing,utm_zone,mutm_easting,mutm_northing,mutm_cm,elev_m,acc_m,samples,length_m,area_m2,description,time\n")
+        val sb = StringBuilder("name,code,layer,type,vertex,latitude,longitude,easting,northing,utm_zone,mutm_easting,mutm_northing,mutm_cm,elev_m,acc_m,samples,length_m,area_m2,description,time,media\n")
+        val names = mediaNames(list)
         for (f in list) {
             val l = if (f.type > 0) f3(len(f)) else ""
             val a = if (f.type == 2) f3(area(f)) else ""
@@ -223,14 +276,14 @@ object Export {
                 } else sb.append(",,,")
                 sb
                     .append(if (p.alt.isNaN()) "" else f3(p.alt)).append(',').append(if (p.acc.isNaN()) "" else f3(p.acc)).append(',').append(p.n).append(',')
-                    .append(if (i == 0) l else "").append(',').append(if (i == 0) a else "").append(',').append(q(f.desc)).append(',').append(t(f.time)).append('\n')
+                    .append(if (i == 0) l else "").append(',').append(if (i == 0) a else "").append(',').append(q(f.desc)).append(',').append(t(f.time)).append(',').append(if (i == 0) q(f.photos.joinToString("; ") { names[it] ?: it }) else "").append('\n')
             }
         }
         return sb.toString()
     }
 
     // ---------------------------------------------------------------- DXF (AutoCAD R12, one CAD layer per survey layer)
-    private fun cadLayer(s: String) = s.uppercase(Locale.US).replace(Regex("[^A-Z0-9_-]"), "_").ifBlank { "0" }.take(26)
+    private fun cadLayer(s: String) = s.uppercase(Locale.US).replace(Regex("[^A-Z0-9_-]"), "_").ifBlank { "0" }.take(25)
 
     /** Old DXF is plain ASCII: other letters (Nepali, é…) as \\U+XXXX, which AutoCAD shows correctly. */
     private fun cadText(s: String): String {
@@ -245,13 +298,14 @@ object Export {
         fun num(v: Double) = String.format(Locale.US, "%.4f", v)
         val layers = list.map { cadLayer(it.layer) }.distinct()
         g(0, "SECTION"); g(2, "HEADER"); g(9, "\$ACADVER"); g(1, "AC1009"); g(0, "ENDSEC")
-        g(0, "SECTION"); g(2, "TABLES"); g(0, "TABLE"); g(2, "LAYER"); g(70, layers.size * 3 + 1)
+        g(0, "SECTION"); g(2, "TABLES"); g(0, "TABLE"); g(2, "LAYER"); g(70, layers.size * 4 + 1)
         val colors = intArrayOf(1, 5, 3, 2, 6, 4, 30, 8)
         layers.forEachIndexed { i, l ->
-            for (name in listOf(l, l + "_TEXT", l + "_ELEV")) { g(0, "LAYER"); g(2, name); g(70, 0); g(62, if (name == l) colors[i % colors.size] else if (name.endsWith("_ELEV")) 8 else 7); g(6, "CONTINUOUS") }
+            for (name in listOf(l, l + "_TEXT", l + "_ELEV", l + "_MEDIA")) { g(0, "LAYER"); g(2, name); g(70, 0); g(62, if (name == l) colors[i % colors.size] else if (name.endsWith("_ELEV")) 8 else if (name.endsWith("_MEDIA")) 4 else 7); g(6, "CONTINUOUS") }
         }
         g(0, "ENDTAB"); g(0, "ENDSEC")
         g(0, "SECTION"); g(2, "ENTITIES")
+        val names = mediaNames(list)
         for (f in list) {
             val l = cadLayer(f.layer)
             val xy = f.pts.map { crs.xy(it) }
@@ -271,6 +325,11 @@ object Export {
                 g(1, cadText(f.name + if (f.code.isNotBlank()) " " + f.code else ""))
                 if (f.type == 0 && !f.pts[0].alt.isNaN()) {
                     g(0, "TEXT"); g(8, l + "_ELEV"); g(10, num(cx + off)); g(20, num(cy - off - h)); g(30, "0.0"); g(40, num(h)); g(1, String.format(Locale.US, "%.2f", f.pts[0].alt))
+                }
+                // photos, videos and voice notes: the file names, one under the other
+                f.photos.forEachIndexed { i, n ->
+                    g(0, "TEXT"); g(8, l + "_MEDIA"); g(10, num(cx + off)); g(20, num(cy - off - h * (2.6 + i * 1.2))); g(30, "0.0"); g(40, num(h * 0.7))
+                    g(1, cadText((if (Photos.isVideo(n)) "VIDEO " else if (Photos.isVoice(n)) "VOICE " else "PHOTO ") + "media/" + (names[n] ?: n)))
                 }
             }
         }
@@ -312,8 +371,8 @@ object Export {
         return t.toByteArray(Charsets.UTF_8)
     }
 
-    private fun dbf(list: List<XF>): ByteArray {
-        val fields = listOf("NAME" to 80, "CODE" to 40, "LAYER" to 40, "DESC" to 254, "ELEV_M" to 12, "ACC_M" to 10, "SAMPLES" to 6, "LENGTH_M" to 14, "AREA_M2" to 16, "DATE" to 20)
+    private fun dbf(list: List<XF>, names: Map<String, String>): ByteArray {
+        val fields = listOf("NAME" to 80, "CODE" to 40, "LAYER" to 40, "DESC" to 254, "ELEV_M" to 12, "ACC_M" to 10, "SAMPLES" to 6, "LENGTH_M" to 14, "AREA_M2" to 16, "DATE" to 20, "MEDIA" to 200)
         val numeric = setOf("ELEV_M", "ACC_M", "SAMPLES", "LENGTH_M", "AREA_M2")
         val recLen = 1 + fields.sumOf { it.second }
         val hdrLen = 32 + 32 * fields.size + 1
@@ -343,7 +402,7 @@ object Export {
                 "SAMPLES" to (if (f.type == 0) p0.n.toString() else ""),
                 "LENGTH_M" to (if (f.type > 0) f3(len(f)) else ""),
                 "AREA_M2" to (if (f.type == 2) f3(area(f)) else ""),
-                "DATE" to t(f.time))
+                "DATE" to t(f.time), "MEDIA" to f.photos.joinToString("; ") { names[it] ?: it })
             for ((n, w) in fields) {
                 val v = vals[n] ?: ""
                 val cell = ByteArray(w) { ' '.code.toByte() }
@@ -357,6 +416,7 @@ object Export {
     }
 
     fun shapefileZip(list: List<XF>, crs: Crs): ByteArray {
+        val names = mediaNames(list)
         val bos = ByteArrayOutputStream()
         val zip = ZipOutputStream(bos)
         fun put(name: String, data: ByteArray) { zip.putNextEntry(ZipEntry(name)); zip.write(data); zip.closeEntry() }
@@ -385,7 +445,7 @@ object Export {
                 shx.write(ByteBuffer.allocate(8).order(ByteOrder.BIG_ENDIAN).putInt(offset / 2).putInt(r.size / 2).array())
                 offset += 8 + r.size
             }
-            put("$base.shp", shp.toByteArray()); put("$base.shx", shx.toByteArray()); put("$base.dbf", dbf(fs))
+            put("$base.shp", shp.toByteArray()); put("$base.shx", shx.toByteArray()); put("$base.dbf", dbf(fs, names))
             put("$base.prj", crs.prj().toByteArray()); put("$base.cpg", "UTF-8".toByteArray())
         }
         put("README.txt", ("Exported by Yogi Map\nCoordinate system: ${crs.label}\nHeights in metres. Areas in m², lengths in m (ellipsoidal).\n").toByteArray())

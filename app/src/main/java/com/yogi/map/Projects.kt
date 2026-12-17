@@ -112,8 +112,8 @@ fun MainActivity.surveyPanel(): Unit = panel("Project") { b ->
     r.addView(chip("Change ▾", false) { projectsPanel() })
     top.addView(r)
     val count = { t: Int -> Survey.features.count { it.type == t } }
-    val photos = Survey.features.sumOf { Photos.names(it.photo).size }
-    top.addView(label("${count(0)} points · ${count(1)} lines · ${count(2)} areas · ${Projects.tracks().size} tracks · $photos photos", 14f, C.SUB))
+    val media = Photos.summary(Survey.features.flatMap { Photos.names(it.photo) })
+    top.addView(label("${count(0)} points · ${count(1)} lines · ${count(2)} areas · ${Projects.tracks().size} tracks" + (if (media.isEmpty()) "" else " · $media"), 14f, C.SUB))
     top.addView(button("📍 Save point where I am") { quickPoint() }.lin(t = dp(10)))
     top.addView(buttons("✛ Point on map" to { crosshairPoint() }, "🎯 Follow layout" to { layoutChooser() }).lin(t = dp(6)))
     top.addView(buttons("〰 Line" to { capturePanel(1) }, "⬠ Area" to { capturePanel(2) },
@@ -146,8 +146,8 @@ fun MainActivity.surveyPanel(): Unit = panel("Project") { b ->
                 addView(View(this@surveyPanel).apply { background = rounded(Survey.color(f), dpf(if (type == 0) 8f else 3f)) },
                     LinearLayout.LayoutParams(dp(16), dp(16)).also { it.rightMargin = dp(12) })
                 val v = vbox()
-                val np = Photos.names(f.photo).size
-                v.addView(label(f.name + (if (f.code.isNotBlank()) "  · ${f.code}" else "") + (if (np > 0) "  📷$np" else ""), 17f, C.TEXT, true))
+                val np = Photos.summary(Photos.names(f.photo))
+                v.addView(label(f.name + (if (f.code.isNotBlank()) "  · ${f.code}" else "") + (if (np.isNotEmpty()) "  $np" else ""), 17f, C.TEXT, true))
                 v.addView(label(f.layer + " · " + featureSummary(f), 14f, C.SUB).apply { maxLines = 2 })
                 addView(v.lin(0, WRAP, 1f))
                 setOnClickListener { featurePanel(f) }
@@ -214,12 +214,15 @@ private fun MainActivity.nameDialog(title: String, value: String, done: (String)
 }
 
 /** The blue button on the map: save a point where I stand. */
-fun MainActivity.quickPoint() = averagePanel(null, "New point · " + Projects.current().name)
+fun MainActivity.quickPoint() {
+    if (capturing) { toast("Finish the line or area first (✓ Finish)"); return }
+    averagePanel(null, "New point · " + Projects.current().name)
+}
 
 // ================================================================ saving a point, line or area
 
-/** Name, code, layer, note and photos for a new or existing feature. */
-fun MainActivity.attributesDialog(existing: Feature?, type: Int, pts: ArrayList<SPt>, note: String = "") {
+/** Name, code, layer, note, photos, videos and voice notes for a new or existing feature. [after] (true = saved) replaces the usual next screen. */
+fun MainActivity.attributesDialog(existing: Feature?, type: Int, pts: ArrayList<SPt>, note: String = "", after: ((Boolean) -> Unit)? = null) {
     val id = existing?.id ?: Db.newId()
     val lays = Survey.layers.filter { it.type == type }
     var layer = existing?.layer ?: Store.str("lastLayer$type").let { s -> if (lays.any { it.name == s }) s else lays.firstOrNull()?.name ?: Survey.types[type] }
@@ -245,22 +248,32 @@ fun MainActivity.attributesDialog(existing: Feature?, type: Int, pts: ArrayList<
     fun showThumbs() {
         thumbs.removeAllViews()
         for (n in photos.toList()) {
-            val iv = android.widget.ImageView(this).apply { scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; setBackgroundColor(C.CARD2) }
-            iv.setOnLongClickListener { photos.remove(n); showThumbs(); true }
-            thumbs.addView(iv, LinearLayout.LayoutParams(dp(96), dp(96)).also { it.rightMargin = dp(6) })
-            bg { val bm = Photos.thumb(Db.photoFile(n), 300); ui { iv.setImageBitmap(bm) } }
+            val t = Photos.tile(this, n, 300)
+            t.setOnClickListener { Photos.open(this, n) }
+            t.setOnLongClickListener { photos.remove(n); showThumbs(); true }
+            thumbs.addView(t, LinearLayout.LayoutParams(dp(104), dp(104)).also { it.rightMargin = dp(6) })
         }
     }
     showThumbs()
     val gotPhoto: (String) -> Unit = { n -> Store.setStr("pendFeature", ""); photos.add(n); added.add(n); showThumbs() }
-    col.addView(buttons("📷 Take photo" to {
-        takePhoto(id, gotPhoto)
-        // some phones close this app while the camera is open: keep the point, so it is not lost
+    // some phones close this app while the camera is open: keep the point, so it is not lost
+    fun keepSafe() {
         val f = build(Feature(id, layer, type, "", "", "", pts, existing?.time ?: System.currentTimeMillis()))
         Store.setStr("pendFeature", JSONObject().put("project", Projects.active).put("file", cameraFile?.name ?: "").put("f", Survey.json(f)).toString())
-    }, "🖼 From gallery" to { pickPhoto(id, gotPhoto) }, color = C.ACCENT, textColor = 0xFFFFFFFF.toInt()))
+    }
+    col.addView(buttons("📷 Photo" to { takePhoto(id, gotPhoto); keepSafe() }, "🎬 Video" to { takeVideo(id, gotPhoto); keepSafe() }, color = C.ACCENT, textColor = 0xFFFFFFFF.toInt()))
+    val mic = button("🎤 Voice note", C.CARD2, C.ACCENT) {}
+    fun micText() { mic.text = if (Voice.active) "⏹ Stop  " + durText(Voice.seconds() * 1000) else "🎤 Voice note"; if (Voice.active) mic.postDelayed({ micText() }, 500) }
+    mic.setOnClickListener {
+        if (Voice.active) Voice.stop()
+        else if (askMic()) { if (Voice.start(this, Db.photoFile("${id}_${System.currentTimeMillis()}.m4a"), gotPhoto)) keepOn = true else toast("The microphone is busy or not available") }
+        micText()
+    }
+    val more = hbox()
+    more.addView(mic.lin(0, WRAP, 1f)); more.addView(button("🖼 Gallery", C.CARD2, C.ACCENT) { pickMedia(id, gotPhoto) }.lin(0, WRAP, 1f, l = dp(6)))
+    col.addView(more.lin(t = dp(6)))
     col.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(thumbs) }.lin(t = dp(6)))
-    col.addView(label("Hold a photo to remove it.", 12f, C.SUB))
+    col.addView(label("Tap to open, hold to remove. Videos are made smaller after you save.", 12f, C.SUB))
     col.addView(name.lin(t = dp(8))); col.addView(code.lin(t = dp(8))); col.addView(desc.lin(t = dp(8)))
     col.addView(label("Layer", 14f, C.SUB).lin(t = dp(10)))
     val chips = hbox()
@@ -275,6 +288,7 @@ fun MainActivity.attributesDialog(existing: Feature?, type: Int, pts: ArrayList<
         .setView(ScrollView(this).apply { addView(col) })
         .setCancelable(false)      // a stray touch must not lose the point
         .setPositiveButton("Save") { _, _ ->
+            Voice.stop(); keepOn = false
             Store.setStr("pendFeature", "")
             Store.setStr("lastLayer$type", layer)
             val before = Photos.names(existing?.photo ?: "")
@@ -287,9 +301,13 @@ fun MainActivity.attributesDialog(existing: Feature?, type: Int, pts: ArrayList<
             } catch (e: Exception) { toast("Could not save: ${e.message}") }
             map.invalidate()
             fillHeight(f) { map.invalidate() }
-            if (existing != null) featurePanel(f) else showTab(MainActivity.T_SURVEY)
+            if (after != null) after(true) else if (existing != null) featurePanel(f) else showTab(MainActivity.T_SURVEY)
         }
-        .setNegativeButton("Cancel") { _, _ -> Store.setStr("pendFeature", ""); for (n in added) Db.photoFile(n).delete() }
+        .setNegativeButton("Cancel") { _, _ ->
+            Voice.stop(); keepOn = false
+            Store.setStr("pendFeature", ""); for (n in added) Db.photoFile(n).delete()
+            after?.invoke(false)
+        }
         .show()
 }
 
@@ -321,7 +339,7 @@ fun MainActivity.recoverDraft() {
         val ph = o.optString("file")
         if (ph.isNotBlank() && Db.photoFile(ph).length() > 0) {
             f.photo = (Photos.names(f.photo) + ph).joinToString("|")
-            bg { Photos.shrink(Db.photoFile(ph)) }
+            bg { Photos.added(this, Db.photoFile(ph)) }
         }
         val old = Survey.features.firstOrNull { it.id == f.id }
         if (old != null) old.photo = f.photo else Survey.features.add(f)
@@ -365,7 +383,7 @@ fun MainActivity.layoutPanel(name: String, line0: List<DoubleArray>) {
         c.addView(buttons("📍 Save point" to {
             averagePanel({ p ->
                 val at = Layout.locate(line, p.lat, p.lon)
-                attributesDialog(null, 0, arrayListOf(p), if (at == null) "" else "CH ${Layout.text(at.chainage)}, ${sideText(at.offset)}, $name")
+                attributesDialog(null, 0, arrayListOf(p), if (at == null) "" else "CH ${Layout.text(at.chainage)}, ${sideText(at.offset)}, $name") { layoutPanel(name, line) }   // carry on along the line
             }, "New point on $name")
         }, "⇄ Other end" to { line = line.reversed(); live?.invoke() }, color = C.ACCENT, textColor = 0xFFFFFFFF.toInt()).lin(t = dp(8)))
         c.addView(buttons("🗺 See whole line" to { zoomTo(line.map { GeoPoint(it[0], it[1]) }) }, "➤ Follow me" to {
@@ -387,7 +405,8 @@ fun MainActivity.layoutPanel(name: String, line0: List<DoubleArray>) {
             }
         }
         live?.invoke()
-        onLeave = { setTemp("layout", null) }
+        keepOn = true      // do not let the screen go off while walking the line
+        onLeave = { setTemp("layout", null); keepOn = false }
     }
 }
 
@@ -404,7 +423,8 @@ fun MainActivity.exportDialog() {
     val col = vbox().apply { setPadding(dp(18), dp(8), dp(18), dp(8)) }
     val info = label("", 14f, C.SUB)
     val inc = hbox(); val crsRow = hbox(); val how = hbox()
-    fun list() = Export.collect(incSurvey, incPlaces, false, incFiles) + (if (incTracks) Export.tracks(tracks) else emptyList())
+    val trackItems by lazy { Export.tracks(tracks) }
+    fun list() = Export.collect(incSurvey, incPlaces, false, incFiles) + (if (incTracks) trackItems else emptyList())
     fun draw() {
         inc.removeAllViews(); crsRow.removeAllViews(); how.removeAllViews()
         inc.addView(chip("📐 Project (${Survey.features.size})", incSurvey) { incSurvey = !incSurvey; draw() })
@@ -419,7 +439,9 @@ fun MainActivity.exportDialog() {
         crsRow.addView(chip("Lat/Lon", crsMode == 0) { crsMode = 0; Store.setInt("expCrs", 0); draw() })
         how.addView(chip("💾 Save on phone", !share) { share = false; Store.setBool("expShare", false); draw() })
         how.addView(chip("↗ Send (WhatsApp, email…)", share) { share = true; Store.setBool("expShare", true); draw() })
-        info.text = "${all.size} items. For AutoCAD choose UTM or MUTM (metres). KML, KMZ, GPX and GeoJSON are always lat/lon."
+        info.text = "${all.size} items. For AutoCAD choose UTM or MUTM (metres). KML, KMZ, GPX and GeoJSON are always lat/lon." +
+            (if (all.any { f -> f.photos.any { !Photos.isPhoto(it) } }) "\n🎬 Videos and voice notes are in the ZIP. The other files show their names at the right point." else "") +
+            (if (Videos.pending() > 0) "\n⏳ ${Videos.pending()} video(s) are still being made smaller." else "")
     }
     fun scroll(v: View) = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(v) }
     col.addView(label("Include", 14f, C.SUB, true)); col.addView(scroll(inc))
@@ -428,7 +450,7 @@ fun MainActivity.exportDialog() {
     col.addView(info.lin(t = dp(6)))
     draw()
 
-    val formats = listOf("🌍 KMZ with photos (Google Earth)", "📐 DXF (AutoCAD, Civil 3D)", "📦 Everything in one ZIP", "KML (Google Earth)", "Points P,N,E,Z,D (Civil 3D, total station)",
+    val formats = listOf("🌍 KMZ with photos (Google Earth)", "📐 DXF (AutoCAD, Civil 3D)", "📦 Everything in one ZIP (with videos)", "KML (Google Earth)", "Points P,N,E,Z,D (Civil 3D, total station)",
         "Shapefile ZIP (QGIS, ArcGIS)", "CSV table (Excel)", "GPX (other GPS apps)", "GeoJSON (QGIS, web)")
     for ((i, fmt) in formats.withIndex()) col.addView(button(fmt, if (i < 3) C.ACCENT else C.CARD2, if (i < 3) 0xFFFFFFFF.toInt() else C.ACCENT) {
         val all = list()
@@ -441,7 +463,7 @@ fun MainActivity.exportDialog() {
         when (i) {
             0 -> out("kmz", "application/vnd.google-earth.kmz") { Export.kmz(all, title, it) }
             1 -> out("dxf", "application/dxf") { it.write(Export.dxf(all, crs, textH).toByteArray()) }
-            2 -> out("zip", "application/zip") { o -> Export.everything(all, title, crs, textH, o) }
+            2 -> out("zip", "application/zip") { o -> Export.everything(all, title, crs, textH, cacheDir, o) }
             3 -> out("kml", "application/vnd.google-earth.kml+xml") { it.write(Export.kml(all, title).toByteArray()) }
             4 -> out("txt", "text/plain") { it.write(Export.pnezd(all, crs).toByteArray()) }
             5 -> out("zip", "application/zip") { it.write(Export.shapefileZip(all, crs)) }

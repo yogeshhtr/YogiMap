@@ -34,9 +34,9 @@ jobs:
       - name: Build APK
         run: |
           set -o pipefail
-          if ! ./gradlew testReleaseUnitTest assembleRelease --stacktrace 2>&1 | tee build.log; then
+          if ! ./gradlew testReleaseUnitTest lintRelease assembleRelease --stacktrace 2>&1 | tee build.log; then
             # show compile and lint errors as annotations on the run page
-            grep -E "^e: |Test.* FAILED|AssertionError|: error:|Error: |What went wrong" -A2 build.log | head -40 | while IFS= read -r l; do echo "::error::$l"; done
+            grep -E "^e: |Test.* FAILED|AssertionError|Exception at |Caused by: |\\[NewApi\\]|\\[StringFormat|: error:|Error: |What went wrong" -A2 build.log | head -40 | while IFS= read -r l; do echo "::error::$l"; done
             exit 1
           fi
 
@@ -57,3 +57,33 @@ jobs:
           name: Yogi Map v${{ github.run_number }}
           files: YogiMap.apk
           make_latest: true
+
+  # runs the finished app on an emulator: opens a KML, saves, taps around at random, and shrinks a real video
+  phone:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.2'
+      - uses: actions/download-artifact@v4
+        with:
+          name: YogiMap-apk
+      - name: Let the emulator use the fast mode
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Try the app
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          arch: x86_64
+          target: google_apis
+          profile: pixel_5
+          script: sh .github/phone-check.sh

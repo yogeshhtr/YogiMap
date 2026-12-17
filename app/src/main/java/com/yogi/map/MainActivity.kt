@@ -105,6 +105,8 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
     /** Map taps go here while drawing a survey line or area. */
     var captureTap: ((GeoPoint) -> Unit)? = null
     var capturing = false
+    /** Keeps the screen on (following a layout, recording a voice note). */
+    var keepOn = false
     /** Name, lat, lon of the compass target. */
     var compassTarget: Triple<String, Double, Double>? = null
 
@@ -140,10 +142,13 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
         const val REQ_LOC = 1
         const val REQ_TRACK = 2
         const val REQ_ACT = 3
+        const val REQ_MIC = 4
         const val RES_EXPORT = 11
         const val RES_IMPORT = 12
         const val RES_CAMERA = 13
         const val RES_PICK = 14
+        const val RES_VIDEO = 15
+        const val RES_MEDIA = 16
 
         const val T_GPS = 0
         const val T_COMPASS = 1
@@ -190,6 +195,7 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
 
         buildUi()
         recoverDraft()
+        Videos.next(applicationContext)      // finish videos left from last time
         tab = Store.int("tab3", 0).coerceIn(0, T_SETTINGS)
         showTab(tab)
         if (savedInstanceState == null) handleIntent(intent)
@@ -838,6 +844,7 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
     }
 
     override fun onPause() {
+        Voice.stop()                         // Android mutes the microphone in the background
         Health.flush()
         h.removeCallbacks(ticker)
         stopLocation()
@@ -866,7 +873,7 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
         } else {
             recBanner.visibility = View.GONE
             if (liveLine != null) { liveLine = null; liveCount = -1; refreshTracks() }
-            if (!capturing && gpsHook == null) window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            if (!capturing && !keepOn && gpsHook == null) window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             else window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
         try { live?.invoke() } catch (_: Exception) {}
@@ -903,6 +910,7 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
             REQ_LOC -> { startLocation(); if (back == null) showTab(tab) }
             REQ_TRACK -> { startLocation(); startSensors(); doStart() }
             REQ_ACT -> { startSensors(); if (back == null) showTab(tab) }
+            REQ_MIC -> toast(if (canRecord()) "Now tap 🎤 again" else "Voice notes need the microphone permission")
         }
     }
 
@@ -986,6 +994,50 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
         } catch (_: Exception) { toast("No camera app found") }
     }
 
+    private fun canRecord() = Build.VERSION.SDK_INT < 23 || checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    /** True when voice notes may be recorded; otherwise asks. */
+    fun askMic(): Boolean {
+        if (canRecord()) return true
+        if (Build.VERSION.SDK_INT >= 23) requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC)
+        return false
+    }
+
+    /** Records a video with the phone's camera app. */
+    fun takeVideo(id: Long, done: (String) -> Unit) {
+        try {
+            val f = Db.photoFile("${id}_${System.currentTimeMillis()}.mp4")
+            cameraFile = f
+            photoTarget = done
+            val uri = androidx.core.content.FileProvider.getUriForFile(this, "com.yogi.map.files", f)
+            @Suppress("DEPRECATION")
+            startActivityForResult(Intent(android.provider.MediaStore.ACTION_VIDEO_CAPTURE).putExtra(android.provider.MediaStore.EXTRA_OUTPUT, uri)
+                .putExtra(android.provider.MediaStore.EXTRA_VIDEO_QUALITY, 1)
+                .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION), RES_VIDEO)
+        } catch (_: Exception) { toast("No camera app found") }
+    }
+
+    /** Picks a photo or a video that is already on the phone. */
+    fun pickMedia(id: Long, done: (String) -> Unit) {
+        try {
+            cameraFile = Db.photoFile("${id}_${System.currentTimeMillis()}")     // the ending is added when the kind is known
+            photoTarget = done
+            @Suppress("DEPRECATION")
+            startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE)
+                .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*")), RES_MEDIA)
+        } catch (_: Exception) { toast("No gallery app found") }
+    }
+
+    /** Copies a picked or recorded file in, then hands it over. */
+    private fun takeIn(u: Uri, f: File) {
+        val done = photoTarget
+        toast("Copying…")
+        bg {
+            try { contentResolver.openInputStream(u)?.use { inp -> f.outputStream().use { inp.copyTo(it) } }; Photos.added(this, f) } catch (_: Exception) {}
+            ui { if (f.length() > 0) done?.invoke(f.name) else { f.delete(); toast("Could not read that file") } }
+        }
+    }
+
     fun pickPhoto(id: Long, done: (String) -> Unit) {
         try {
             cameraFile = Db.photoFile("${id}_${System.currentTimeMillis()}.jpg")
@@ -1022,6 +1074,19 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
             RES_CAMERA -> {
                 val f = cameraFile ?: return
                 bg { Photos.shrink(f); ui { if (f.exists() && f.length() > 0) photoTarget?.invoke(f.name) } }
+            }
+            RES_VIDEO -> {
+                val f = cameraFile ?: return
+                val u = data?.data
+                if (f.length() > 0) { Photos.added(this, f); photoTarget?.invoke(f.name) }
+                else if (u != null) takeIn(u, f)          // some camera apps keep the video themselves
+                else toast("The camera app gave no video")
+            }
+            RES_MEDIA -> {
+                val u = data?.data ?: return
+                val base = cameraFile ?: return
+                val type = contentResolver.getType(u) ?: ""
+                takeIn(u, File(base.path + (if (type.startsWith("video/")) ".mp4" else ".jpg")))
             }
             RES_PICK -> {
                 val u = data?.data ?: return

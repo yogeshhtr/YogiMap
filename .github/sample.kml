@@ -1,0 +1,14 @@
+﻿<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://earth.google.com/kml/2.0"><Document><name>Job</name>
+<LookAt><longitude>86.7</longitude><latitude>27.3</latitude><range>inf</range></LookAt>
+<Folder><name>Model</name><Folder><name>Polyline</name><Placemark><name>P:0</name>
+<Style><LineStyle><color>ff0000fe</color><width>1</width></LineStyle></Style><MultiGeometry>
+<LineString><altitudeMode>clampedToGround</altitudeMode><coordinates>
+ 86.1,27.1,-0.000  86.2,27.2,-0.000
+</coordinates></LineString>
+<LineString><coordinates>86.2000000000001,27.2000000000001,0 86.3,27.3,0</coordinates></LineString>
+<LineString><coordinates>86.5,27.5,0 86.6,27.6,0</coordinates></LineString>
+</MultiGeometry></Placemark></Folder>
+<Folder><name>Point</name><Placemark><name>BM1</name><Style><IconStyle><Icon><href/></Icon></IconStyle></Style>
+<Point><coordinates>86.4,27.4,762.5 0.0,0.0,0.0</coordinates></Point></Placemark></Folder>
+</Folder></Document></kml>

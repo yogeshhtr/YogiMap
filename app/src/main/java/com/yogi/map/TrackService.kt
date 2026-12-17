@@ -118,6 +118,9 @@ class TrackService : Service(), LocationListener, SensorEventListener {
         } catch (e: Exception) {
             running = false; stopSelf(); return START_NOT_STICKY
         }
+        if (!running && !Db.currentFile().exists()) { // restarted by Android, but the track was already saved
+            stopSelf(); return START_NOT_STICKY
+        }
         if (!running) { // restarted by Android after being killed: continue from the saved file
             recoverInto()
         }

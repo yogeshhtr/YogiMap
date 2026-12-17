@@ -169,6 +169,13 @@ class Averager {
     fun result() = SPt(lat(), lon(), alt(), acc(), n, sd())
 }
 
+/** An unfinished line or area is kept when another screen is opened. */
+object Drafts {
+    private val kept = HashMap<Int, List<SPt>>()
+    fun keep(type: Int, pts: List<SPt>) { if (pts.isEmpty()) kept.remove(type) else kept[type] = ArrayList(pts) }
+    fun take(type: Int) = kept.remove(type)
+}
+
 object Fix {
     /** Height above sea level when the phone gives it (Android 14+), else GPS (ellipsoid) height. */
     fun alt(l: Location): Double = when {
@@ -346,7 +353,7 @@ fun MainActivity.averagePanel(onDone: ((SPt) -> Unit)?, title: String = "") {
             gpsHook = null
             val r = av.result()
             if (onDone != null) { onDone(r); return }
-            attributesDialog(null, 0, arrayListOf(r))
+            attributesDialog(null, 0, arrayListOf(r)) { showTab(MainActivity.T_SURVEY) }
         }
         c.addView(buttons("✓ Save now" to { finish() }, "Cancel" to { running = false; gpsHook = null; back?.invoke() }).lin(t = dp(10)))
         b.addView(c)
@@ -398,6 +405,7 @@ fun MainActivity.crosshairPoint() {
 /** Collect the corners of a line or an area. */
 fun MainActivity.capturePanel(type: Int) {
     val draft = Feature(0, Survey.layers.firstOrNull { it.type == type }?.name ?: Survey.types[type], type, "", "", "", ArrayList(), System.currentTimeMillis())
+    Drafts.take(type)?.let { draft.pts.addAll(it); toast("Carrying on with your unfinished " + Survey.types[type].lowercase(Locale.US)) }
     openSheet()
     var auto = false
     var lastAuto: SPt? = null
@@ -435,8 +443,8 @@ fun MainActivity.capturePanel(type: Int) {
         c.addView(buttons("↶ Undo" to { if (draft.pts.isNotEmpty()) { draft.pts.removeAt(draft.pts.size - 1); redraw() } },
             "✓ Finish" to {
                 if (draft.pts.size < (if (type == 2) 3 else 2)) toast("Add at least ${if (type == 2) 3 else 2} corners")
-                else { val pts = ArrayList(draft.pts); attributesDialog(null, type, pts) }
-            }).lin(t = dp(6)))
+                else { val pts = ArrayList(draft.pts); attributesDialog(null, type, pts) { saved -> if (saved) { draft.pts.clear(); showTab(MainActivity.T_SURVEY) } } }
+            }, "✕ Start again" to { draft.pts.clear(); lastAuto = null; redraw() }).lin(t = dp(6)))
         b.addView(c)
         redraw = {
             big.text = if (type == 2) areaText(Geo.area(draft.pts.map { doubleArrayOf(it.lat, it.lon) })) else distText(Survey.length(draft))
@@ -452,7 +460,7 @@ fun MainActivity.capturePanel(type: Int) {
         }
         gpsHook = autoHook
         redraw()
-        onLeave = { capturing = false; captureTap = null; gpsHook = null; autoHook = null; surveyOverlay.draft = null; showCrosshair(false); map.invalidate() }
+        onLeave = { Drafts.keep(type, draft.pts); capturing = false; captureTap = null; gpsHook = null; autoHook = null; surveyOverlay.draft = null; showCrosshair(false); map.invalidate() }
     }
 }
 
