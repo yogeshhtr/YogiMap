@@ -85,7 +85,7 @@ object Photos {
 
     fun open(a: MainActivity, name: String) {
         try {
-            val uri = androidx.core.content.FileProvider.getUriForFile(a, "com.yogi.map.files", Db.photoFile(name))
+            val uri = androidx.core.content.FileProvider.getUriForFile(a, Brand.auth, Db.photoFile(name))
             a.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime(name)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
         } catch (_: Exception) { a.toast("No app to open this with") }
     }

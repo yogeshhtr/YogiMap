@@ -18,7 +18,7 @@ fun MainActivity.gpsPanel(): Unit = panel("My position") { b ->
     if (!hasLoc()) {
         val c = card(0xFFFFF4E5.toInt())
         c.addView(label("Allow location", 18f, C.TEXT, true))
-        c.addView(label("Yogi Map needs your location to show where you are, your coordinates and height, and to record routes. It stays on your phone.", 15f, C.SUB).lin(t = dp(6)))
+        c.addView(label("${Brand.name} needs your location to show where you are, your coordinates and height, and to record routes. It stays on your phone.", 15f, C.SUB).lin(t = dp(6)))
         c.addView(button("Allow location") { askLocation() }.lin(t = dp(10)))
         b.addView(c)
         return@panel
@@ -431,6 +431,7 @@ fun MainActivity.toolsPanel(): Unit = panel("Tools") { b ->
     }
     tool("📐", "Project (field survey)", "Points, photos, lines and tracks; export to KMZ, DXF, GIS") { showTab(MainActivity.T_SURVEY) }
     tool("🎯", "Follow layout", "Chainage and offset along a design line") { layoutChooser() }
+    tool("⚡", "Head & power", "Gross head, power and yearly energy from two points") { hydroPanel() }
     tool("📏", "Measure distance and area", "Tap points on the map: length, area, ropani") { measurePanel() }
     tool("🧭", "Compass", "Bearing, back bearing, target, mils") { showTab(MainActivity.T_COMPASS) }
     tool("🔍", "Search places", "Find a town, shop, temple, address") { searchPanel("") }
@@ -463,9 +464,9 @@ fun MainActivity.exportAll() {
         .setItems(arrayOf("GPX (most apps)", "KML (Google Earth)", "CSV (places, for Excel)")) { _, w ->
             val d = dayKey()
             when (w) {
-                0 -> exportFile("YogiMap-$d.gpx", "application/gpx+xml", Files.gpx(Db.points, tr))
-                1 -> exportFile("YogiMap-$d.kml", "application/vnd.google-earth.kml+xml", Files.kml(Db.points, tr))
-                else -> exportFile("YogiMap-places-$d.csv", "text/csv", Files.csv(Db.points))
+                0 -> exportFile("${Brand.file}-$d.gpx", "application/gpx+xml", Files.gpx(Db.points, tr))
+                1 -> exportFile("${Brand.file}-$d.kml", "application/vnd.google-earth.kml+xml", Files.kml(Db.points, tr))
+                else -> exportFile("${Brand.file}-places-$d.csv", "text/csv", Files.csv(Db.points))
             }
         }.show()
 }
@@ -585,12 +586,12 @@ fun MainActivity.settingsPanel(): Unit = panel("Settings") { b ->
 
     val vq = section("VIDEOS ON POINTS")
     row(vq, "Make videos smaller after saving", listOf("Small (480p)", "Better (720p)", "Leave as recorded"), Videos.quality.coerceIn(0, 2)) { Store.setInt("videoQ", it) }
-    vq.addView(label("About 8 MB a minute for Small and 16 MB for Better; phones often record 100 MB or more a minute. It runs while Yogi Map is open.", 13f, C.SUB).lin(t = dp(6)))
+    vq.addView(label("About 8 MB a minute for Small and 16 MB for Better; phones often record 100 MB or more a minute. It runs while ${Brand.name} is open.", 13f, C.SUB).lin(t = dp(6)))
 
     val o = section("OFFLINE MAPS")
     val sizes = listOf(200, 500, 1000, 2000)
     row(o, "Storage for map areas you have viewed", sizes.map { if (it < 1000) "$it MB" else "${it / 1000} GB" },
-        sizes.indexOf(Store.int("cacheMb", 500)).coerceAtLeast(0)) { Store.setInt("cacheMb", sizes[it]); toast("Used next time Yogi Map starts") }
+        sizes.indexOf(Store.int("cacheMb", 500)).coerceAtLeast(0)) { Store.setInt("cacheMb", sizes[it]); toast("Used next time ${Brand.name} starts") }
     val used = label("Measuring…", 15f)
     o.addView(used.lin(t = dp(6)))
     o.addView(label("Every map area you look at is kept on the phone, so it shows without internet. Before a field trip, look over the area at the zoom levels you need while on Wi-Fi.", 14f, C.SUB).lin(t = dp(4)))
@@ -611,6 +612,22 @@ fun MainActivity.settingsPanel(): Unit = panel("Settings") { b ->
     d.addView(label("${Survey.features.size} survey features · ${Db.points.size} places · ${Db.tracks.size} tracks. Everything stays on this phone.", 15f).lin(t = dp(4)))
     d.addView(buttons("📤 GIS / CAD" to { exportDialog() }, "📤 GPX" to { exportAll() }, "📥 Import" to { importFile() }).lin(t = dp(8)))
 
+    val ab = section("ABOUT")
+    ab.addView(label(Brand.name + " " + try { packageManager.getPackageInfo(packageName, 0).versionName } catch (_: Exception) { "" }, 20f, C.TEXT, true).lin(t = dp(4)))
+    fun link(t: String, url: String) = label(t, 16f, C.ACCENT, true).apply {
+        setPadding(0, dp(6), 0, dp(6))
+        setOnClickListener { try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Exception) {} }
+    }
+    if (Brand.htr) {
+        ab.addView(label("Made for", 14f, C.SUB).lin(t = dp(8)))
+        ab.addView(label(Brand.COMPANY, 16f, C.TEXT, true))
+        ab.addView(link("🌐 htr.com.np", Brand.COMPANY_WEB))
+    }
+    ab.addView(label("Made by", 14f, C.SUB).lin(t = dp(8)))
+    ab.addView(label(Brand.AUTHOR, 16f, C.TEXT, true))
+    ab.addView(link("🌐 yogeshsn.com.np", Brand.AUTHOR_WEB))
+    ab.addView(label("Field survey, layouts, GPS points with photos and videos, KMZ/DXF export, Nepal MUTM, catchments and terrain tools.", 13f, C.SUB).lin(t = dp(6)))
+
     val a = section("MAP DATA AND THANKS")
     a.addView(label(
         "• Map data © OpenStreetMap contributors (ODbL)\n" +
@@ -629,5 +646,4 @@ fun MainActivity.settingsPanel(): Unit = panel("Settings") { b ->
         "• Terrain (3D and analysis): AWS Terrain Tiles (Mapzen; SRTM, GMTED, ETOPO1 and others)\n" +
         "• 3D Earth: MapLibre GL JS (BSD)\n" +
         "• Map engine: osmdroid (Apache 2.0)", 13f, C.SUB).lin(t = dp(4)))
-    a.addView(label("Yogi Map " + try { packageManager.getPackageInfo(packageName, 0).versionName } catch (_: Exception) { "" }, 13f, C.SUB).apply { gravity = Gravity.END }.lin(t = dp(6)))
 }

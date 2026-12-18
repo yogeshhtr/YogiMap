@@ -30,6 +30,18 @@ const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
 const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
 
 /** Apple-Maps-like light colours: white sheets on a soft grey, blue accent. */
+/** Which app this is: Yogi Map, or HTR Map for Hydro Tunnelling and Research Pvt. Ltd. Same code, two apps. */
+object Brand {
+    val htr = BuildConfig.FLAVOR == "htr"
+    val name = if (htr) "HTR Map" else "Yogi Map"
+    val file = if (htr) "HTRMap" else "YogiMap"
+    val auth = BuildConfig.APPLICATION_ID + ".files"
+    const val COMPANY = "Hydro Tunnelling and Research Pvt. Ltd"
+    const val COMPANY_WEB = "https://htr.com.np/"
+    const val AUTHOR = "Yogesh Sharma Neupane"
+    const val AUTHOR_WEB = "https://yogeshsn.com.np/"
+}
+
 object C {
     const val BG = 0xFFF2F2F7.toInt()
     const val CARD = 0xFFFFFFFF.toInt()
@@ -37,7 +49,7 @@ object C {
     const val TEXT = 0xFF1C1C1E.toInt()
     const val SUB = 0xFF6C6C70.toInt()
     const val LINE = 0xFFD1D1D6.toInt()
-    const val ACCENT = 0xFF007AFF.toInt()
+    val ACCENT = if (Brand.htr) 0xFF1C3988.toInt() else 0xFF007AFF.toInt()
     const val RED = 0xFFFF3B30.toInt()
     const val GREEN = 0xFF34C759.toInt()
     const val ORANGE = 0xFFFF9500.toInt()
@@ -158,7 +170,7 @@ fun Context.field(hint: String, value: String = "", multi: Boolean = false): Edi
 fun Context.toast(s: String) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show() }
 
 fun Context.copy(s: String) {
-    (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Yogi Map", s))
+    (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("${Brand.name}", s))
     toast("Copied")
 }
 

@@ -144,9 +144,9 @@ function globe(){isGlobe=!isGlobe;m.setProjection({type:isGlobe?'globe':'mercato
 fun MainActivity.openInGoogleEarth() {
     try {
         val dir = java.io.File(cacheDir, "share"); dir.mkdirs()
-        val f = java.io.File(dir, "YogiMap.kml")
+        val f = java.io.File(dir, "${Brand.file}.kml")
         f.writeText(Export.kml(Export.collect(true, true, true)))
-        val uri = androidx.core.content.FileProvider.getUriForFile(this, "com.yogi.map.files", f)
+        val uri = androidx.core.content.FileProvider.getUriForFile(this, Brand.auth, f)
         val i = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.google-earth.kml+xml")
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         try { startActivity(Intent(i).setPackage("com.google.earth")) }

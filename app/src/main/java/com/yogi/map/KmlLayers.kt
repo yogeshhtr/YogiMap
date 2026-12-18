@@ -214,7 +214,7 @@ fun MainActivity.kmlPanel(l: KLayer) {
         }
         c.addView(buttons("🔍 Zoom to it" to { zoomKml(l) }, (if (l.shown) "👁 Hide" else "👁 Show") to { l.shown = !l.shown; KmlLayers.save(); rebuildOverlays(); kmlPanel(l) }).lin(t = dp(8)))
         c.addView(buttons("📐 Copy to Survey" to { kmlToSurvey(l) }, "🗑 Remove" to {
-            AlertDialog.Builder(this).setTitle("Remove ${l.name}?").setMessage("It is only removed from Yogi Map. Your original file is not touched.")
+            AlertDialog.Builder(this).setTitle("Remove ${l.name}?").setMessage("It is only removed from ${Brand.name}. Your original file is not touched.")
                 .setPositiveButton("Remove") { _, _ -> KmlLayers.remove(l); rebuildOverlays(); layersPanel() }.setNegativeButton("Cancel", null).show()
         }).lin(t = dp(6)))
         c.addView(label("Colour", 14f, C.SUB).lin(t = dp(10)))

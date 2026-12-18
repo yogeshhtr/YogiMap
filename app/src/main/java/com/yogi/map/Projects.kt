@@ -418,7 +418,7 @@ private fun distText1(m: Double) = if (m < 100) String.format(Locale.US, "%.1f m
 fun MainActivity.exportDialog() {
     val tracks = Projects.tracks()
     var incSurvey = true; var incTracks = tracks.isNotEmpty(); var incPlaces = false; var incFiles = false
-    var crsMode = Store.int("expCrs", 1)   // 0 = WGS84, 1 = UTM, 2 = Nepal MUTM
+    var crsMode = Store.int("expCrs", if (Brand.htr) 2 else 1)   // 0 = WGS84, 1 = UTM, 2 = Nepal MUTM
     var share = Store.bool("expShare", false)
     val col = vbox().apply { setPadding(dp(18), dp(8), dp(18), dp(8)) }
     val info = label("", 14f, C.SUB)

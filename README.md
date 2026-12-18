@@ -1,5 +1,7 @@
 # Yogi Map 🗺
 
+The same code also builds **HTR Map** for Hydro Tunnelling and Research Pvt. Ltd (`HTRMap.apk` in each release): company name, colours and icon, Project tab first, Nepal MUTM exports, and no personal health tab.
+
 A clean, open map and field-survey app for Android, in the spirit of Apple Maps and SW Maps. It has a full-screen map, big round buttons and a rounded panel that sits at the bottom on phones and at the side in landscape or on tablets. Text is large and easy to read. No ads, no tracking and no account needed.
 
 ## What it does
@@ -93,3 +95,7 @@ Steps are added up when Yogi Map is open or recording, so open it once a day to 
 ## Build
 
 GitHub Actions builds a signed release APK on every push. Download it from the latest release.
+
+## About
+
+Made by **Yogesh Sharma Neupane** · [yogeshsn.com.np](https://yogeshsn.com.np/)

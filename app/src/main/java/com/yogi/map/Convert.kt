@@ -305,3 +305,75 @@ fun dmsAngle(v: Double): String {
     if (m >= 60) { m = 0; d++ }
     return String.format(Locale.US, "%d°%02d′%04.1f″", d, m, s)
 }
+
+
+// ================================================================ hydropower: head, power and energy between intake and powerhouse
+
+fun MainActivity.hydroPanel() {
+    var a: Pick? = null
+    var b2: Pick? = null
+    panel("Head & power", sub = true) { b ->
+        val c = card()
+        c.addView(label("Pick the intake and the powerhouse (survey points, places, GPS or the crosshair). Missing heights come from the terrain model.", 14f, C.SUB))
+        val btnA = button("Intake: choose…", C.CARD2, C.ACCENT) {}
+        val btnB = button("Powerhouse: choose…", C.CARD2, C.ACCENT) {}
+        val num = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+        val q = field("Design flow Q (m³/s)", Store.str("hpQ", "")).apply { inputType = num }
+        val eff = field("Overall efficiency (%)", Store.str("hpEff", "85")).apply { inputType = num }
+        val loss = field("Head loss (% of gross head)", Store.str("hpLoss", "5")).apply { inputType = num }
+        val pf = field("Plant factor (%)", Store.str("hpPf", "60")).apply { inputType = num }
+        val out = vbox()
+        fun calc() {
+            out.removeAllViews()
+            val p = a; val r = b2
+            btnA.text = "Intake: " + (p?.name ?: "choose…"); btnB.text = "Powerhouse: " + (r?.name ?: "choose…")
+            if (p == null || r == null) return
+            out.addView(label("Reading heights…", 14f, C.SUB))
+            bg {
+                val za = if (!p.alt.isNaN()) p.alt else Dem.elevation(p.lat, p.lon) ?: Double.NaN
+                val zb = if (!r.alt.isNaN()) r.alt else Dem.elevation(r.lat, r.lon) ?: Double.NaN
+                ui {
+                    out.removeAllViews()
+                    if (za.isNaN() || zb.isNaN()) { out.addView(label("A height is missing and the terrain model could not be reached (offline?).", 14f, C.RED)); return@ui }
+                    Store.setStr("hpQ", q.text.toString()); Store.setStr("hpEff", eff.text.toString()); Store.setStr("hpLoss", loss.text.toString()); Store.setStr("hpPf", pf.text.toString())
+                    val hg = za - zb
+                    val L = Geo.distance(p.lat, p.lon, r.lat, r.lon)
+                    val rows = ArrayList<Pair<String, String>>()
+                    rows.add("Intake level" to String.format(Locale.US, "%.1f m%s", za, if (p.alt.isNaN()) " (terrain model)" else ""))
+                    rows.add("Powerhouse level" to String.format(Locale.US, "%.1f m%s", zb, if (r.alt.isNaN()) " (terrain model)" else ""))
+                    rows.add("Gross head" to String.format(Locale.US, "%.1f m", hg))
+                    rows.add("Straight distance" to distText(L))
+                    if (hg > 0) rows.add("Length / head" to String.format(Locale.US, "%.1f", L / hg))
+                    val qv = q.text.toString().replace(',', '.').toDoubleOrNull()
+                    val e = (eff.text.toString().replace(',', '.').toDoubleOrNull() ?: 85.0) / 100
+                    val hn = hg * (1 - (loss.text.toString().replace(',', '.').toDoubleOrNull() ?: 5.0) / 100)
+                    val f = (pf.text.toString().replace(',', '.').toDoubleOrNull() ?: 60.0) / 100
+                    if (qv != null && qv > 0 && hg > 0) {
+                        val kw = 9.81 * qv * hn * e
+                        rows.add("Net head" to String.format(Locale.US, "%.1f m", hn))
+                        rows.add("Power P = 9.81·Q·Hn·η" to if (kw >= 1000) String.format(Locale.US, "%.2f MW", kw / 1000) else String.format(Locale.US, "%.0f kW", kw))
+                        rows.add("Energy a year" to String.format(Locale.US, "%.2f GWh", kw * 8760 * f / 1e6))
+                    } else if (hg <= 0) rows.add("Note" to "The powerhouse is not lower than the intake")
+                    for ((k, v) in rows) { val (row, _) = kv(k, v, k.startsWith("Power") || k == "Gross head"); row.setOnClickListener { copy(v) }; out.addView(row) }
+                    setTemp("measure", listOf(line(listOf(org.osmdroid.util.GeoPoint(p.lat, p.lon), org.osmdroid.util.GeoPoint(r.lat, r.lon)), C.ACCENT, 4f)))
+                    out.addView(buttons("🌊 River flow at intake" to { riverPanel(p.lat, p.lon) }, "📈 Profile" to { profilePanel("intake to powerhouse", listOf(doubleArrayOf(p.lat, p.lon), doubleArrayOf(r.lat, r.lon))) }).lin(t = dp(8)))
+                    out.addView(buttons("📋 Copy all" to { copy(rows.joinToString("\n") { it.first + ": " + it.second }) }).lin(t = dp(6)))
+                }
+            }
+        }
+        fun choose(intake: Boolean) {
+            val list = pickList()
+            android.app.AlertDialog.Builder(this).setTitle(if (intake) "Intake" else "Powerhouse")
+                .setItems(list.map { it.name }.toTypedArray()) { _, w -> if (intake) a = list[w] else b2 = list[w]; calc() }
+                .setNegativeButton("Cancel", null).show()
+        }
+        btnA.setOnClickListener { choose(true) }; btnB.setOnClickListener { choose(false) }
+        c.addView(btnA.lin(t = dp(8))); c.addView(btnB.lin(t = dp(6)))
+        c.addView(q.lin(t = dp(8))); c.addView(eff.lin(t = dp(6))); c.addView(loss.lin(t = dp(6))); c.addView(pf.lin(t = dp(6)))
+        c.addView(button("Calculate") { calc() }.lin(t = dp(8)))
+        c.addView(out.lin(t = dp(8)))
+        c.addView(label("For a first look only: phone GPS heights are ±5–15 m and the terrain model ±10–16 m. Use a proper survey for design.", 12f, C.SUB).lin(t = dp(8)))
+        b.addView(c)
+        onLeave = { setTemp("measure", null) }
+    }
+}

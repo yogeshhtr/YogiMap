@@ -145,7 +145,7 @@ fun MainActivity.healthPanel(): Unit = panel("Health") { b ->
     if (!stepsAllowed() && hasStepSensor()) {
         val pc = card(0xFFFFF4E5.toInt())
         pc.addView(label("Count my steps", 17f, C.TEXT, true))
-        pc.addView(label("Allow \"Physical activity\" so Yogi Map can read the phone's step counter. Nothing leaves your phone.", 14f, C.SUB).lin(t = dp(4)))
+        pc.addView(label("Allow \"Physical activity\" so ${Brand.name} can read the phone's step counter. Nothing leaves your phone.", 14f, C.SUB).lin(t = dp(4)))
         pc.addView(button("Allow") { askSteps() }.lin(t = dp(8)))
         b.addView(pc)
     }
@@ -220,6 +220,6 @@ fun MainActivity.healthPanel(): Unit = panel("Health") { b ->
         { Store.setInt("weight", (Health.weightKg - 1).coerceAtLeast(25)) }, { Store.setInt("weight", (Health.weightKg + 1).coerceAtMost(200)) })
     stepper("Step length", "${Store.int("stride", 70)} cm",
         { Store.setInt("stride", (Store.int("stride", 70) - 1).coerceAtLeast(30)) }, { Store.setInt("stride", (Store.int("stride", 70) + 1).coerceAtMost(120)) })
-    sc.addView(label("Step length is about 0.41 × your height (170 cm → 70 cm). Calories are a rough estimate. Steps are added up when Yogi Map is open or recording, so open it once a day.", 13f, C.SUB).lin(t = dp(6)))
+    sc.addView(label("Step length is about 0.41 × your height (170 cm → 70 cm). Calories are a rough estimate. Steps are added up when ${Brand.name} is open or recording, so open it once a day.", 13f, C.SUB).lin(t = dp(6)))
     b.addView(sc)
 }

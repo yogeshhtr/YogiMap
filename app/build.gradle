@@ -28,6 +28,14 @@ android {
         }
     }
 
+    // Two apps from the same code: Yogi Map, and HTR Map for Hydro Tunnelling and Research Pvt. Ltd
+    flavorDimensions "brand"
+    productFlavors {
+        yogi { dimension "brand"; applicationId "com.yogi.map" }
+        htr { dimension "brand"; applicationId "com.htr.map" }
+    }
+    buildFeatures { buildConfig true }
+
     buildTypes {
         debug { signingConfig signingConfigs.yogi }
         release {

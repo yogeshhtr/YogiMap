@@ -23,7 +23,7 @@ object Files {
     fun gpx(points: List<Pt>, tracks: List<Pair<Trk, List<TP>>>): String {
         val sb = StringBuilder()
         sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
-        sb.append("<gpx version=\"1.1\" creator=\"Yogi Map\" xmlns=\"http://www.topografix.com/GPX/1/1\">\n")
+        sb.append("<gpx version=\"1.1\" creator=\"${Brand.name}\" xmlns=\"http://www.topografix.com/GPX/1/1\">\n")
         for (p in points) {
             sb.append("<wpt lat=\"${f(p.lat)}\" lon=\"${f(p.lon)}\">")
             if (!p.alt.isNaN()) sb.append("<ele>${e(p.alt)}</ele>")
@@ -53,7 +53,7 @@ object Files {
 
     fun kml(points: List<Pt>, tracks: List<Pair<Trk, List<TP>>>): String {
         val sb = StringBuilder()
-        sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<kml xmlns=\"http://www.opengis.net/kml/2.2\"><Document><name>Yogi Map</name>\n")
+        sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<kml xmlns=\"http://www.opengis.net/kml/2.2\"><Document><name>${Brand.name}</name>\n")
         for (i in Cat.colors.indices) {
             sb.append("<Style id=\"c$i\"><IconStyle><color>${kmlColor(Cat.colors[i])}</color></IconStyle></Style>\n")
         }

@@ -17,7 +17,7 @@ class Route(val pts: List<DoubleArray>, val meters: Double, val seconds: Double)
  *  - FOSSGIS OSRM demo servers: routes (demo servers, may be slow or busy).
  */
 object Net {
-    const val UA = "YogiMap/1.0 (Android map app)"
+    val UA = "${Brand.file}/1.0 (Android map app)"
 
     fun get(url: String, timeoutMs: Int = 15000): String {
         val c = URL(url).openConnection() as HttpURLConnection

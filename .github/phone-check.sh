@@ -33,13 +33,23 @@ adb shell am force-stop $P
 adb shell am start -W -n $P/.MainActivity >/dev/null; sleep 6; crashes "second start"
 adb uninstall $P
 
+# 1b. HTR Map: starts and survives random taps
+H=com.htr.map
+adb install -r HTRMap.apk || { say error "HTR install failed"; fail=1; }
+for x in ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION POST_NOTIFICATIONS RECORD_AUDIO; do adb shell pm grant $H android.permission.$x; done
+adb shell am start -W -n $H/com.yogi.map.MainActivity | grep -E "Status" | while IFS= read -r l; do say notice "HTR start: $l"; done
+sleep 6; P=$H crashes "HTR start"
+adb shell monkey -p $H --pct-syskeys 0 --throttle 120 -s 5 600 > /dev/null 2>&1
+P=$H crashes "HTR random taps"
+adb uninstall $H
+
 # 2. make a real video and shrink it with the app's own code
 adb shell screenrecord --time-limit 8 --bit-rate 8000000 /data/local/tmp/t.mp4 &
 for i in 1 2 3 4 5 6 7; do adb shell input swipe 500 1500 500 400 300; adb shell input keyevent KEYCODE_HOME; sleep 1; done
 wait
 adb shell chmod 644 /data/local/tmp/t.mp4
 adb shell ls -l /data/local/tmp/t.mp4
-gradle connectedDebugAndroidTest --stacktrace > android.txt 2>&1 || {
+gradle connectedYogiDebugAndroidTest --stacktrace > android.txt 2>&1 || {
   say error "video test failed"
   grep -E "^e: |AssertionError|Exception|What went wrong|FAILED" -A2 android.txt | head -24 | while IFS= read -r l; do say error "$l"; done
   fail=1; }

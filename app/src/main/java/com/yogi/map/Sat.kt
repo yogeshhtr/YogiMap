@@ -174,7 +174,7 @@ fun MainActivity.satellitePanel(): Unit = panel("Satellite") { b ->
     val hc = card()
     hc.addView(label("HAZARDS AND SPACE", 13f, C.SUB, true))
     hc.addView(buttons("🌋 Earthquakes" to { quakesPanel() }, "🔥 Fires, storms, floods" to { eventsPanel() }).lin(t = dp(6)))
-    hc.addView(buttons("🛰 Where is the ISS?" to { issPanel() }, "🌍 3D Earth" to { openEarth() }).lin(t = dp(6)))
+    hc.addView(if (Brand.htr) button("🌍 3D Earth", C.CARD2, C.ACCENT) { openEarth() }.lin(t = dp(6)) else buttons("🛰 Where is the ISS?" to { issPanel() }, "🌍 3D Earth" to { openEarth() }).lin(t = dp(6)))
     b.addView(hc)
 }
 

@@ -160,7 +160,7 @@ object Export {
         return sb.append("</table>").toString()
     }
 
-    fun kml(list: List<XF>, title: String = "Yogi Map", withFiles: Int = 0): String {
+    fun kml(list: List<XF>, title: String = "${Brand.name}", withFiles: Int = 0): String {
         val names = mediaNames(list)
         val sb = StringBuilder("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<kml xmlns=\"http://www.opengis.net/kml/2.2\"><Document><name>").append(esc(title)).append("</name>\n")
         for ((layer, fs) in list.groupBy { it.layer }) {
@@ -220,7 +220,7 @@ object Export {
         val sb = StringBuilder("<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>").append(esc(title)).append("</title><style>")
             .append("body{font:16px/1.45 sans-serif;margin:0;background:#f2f2f7;color:#1c1c1e}main{max-width:820px;margin:auto;padding:16px}article{background:#fff;border-radius:14px;padding:16px;margin:14px 0}")
             .append("h1{margin:8px 0}h2{margin:0 0 6px}img,video{max-width:100%;max-height:70vh;border-radius:10px;display:block;margin:10px 0}audio{width:100%;margin:10px 0}small{color:#6c6c70}</style></head><body><main><h1>")
-            .append(esc(title)).append("</h1><small>").append(list.size).append(" items · made with Yogi Map. Unzip the whole ZIP first, so that the photos and videos show here.</small>")
+            .append(esc(title)).append("</h1><small>").append(list.size).append(" items · made with ${Brand.name}. Unzip the whole ZIP first, so that the photos and videos show here.</small>")
         for (f in list.sortedBy { it.type }) {
             sb.append("<article><h2>").append(esc(f.name)).append("</h2>").append(table(f))
             if (f.desc.isNotBlank()) sb.append("<p>").append(esc(f.desc).replace("\n", "<br>")).append("</p>")
@@ -448,7 +448,7 @@ object Export {
             put("$base.shp", shp.toByteArray()); put("$base.shx", shx.toByteArray()); put("$base.dbf", dbf(fs, names))
             put("$base.prj", crs.prj().toByteArray()); put("$base.cpg", "UTF-8".toByteArray())
         }
-        put("README.txt", ("Exported by Yogi Map\nCoordinate system: ${crs.label}\nHeights in metres. Areas in m², lengths in m (ellipsoidal).\n").toByteArray())
+        put("README.txt", ("Exported by ${Brand.name}\nCoordinate system: ${crs.label}\nHeights in metres. Areas in m², lengths in m (ellipsoidal).\n").toByteArray())
         zip.close()
         return bos.toByteArray()
     }

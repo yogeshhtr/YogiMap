@@ -196,7 +196,7 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
         buildUi()
         recoverDraft()
         Videos.next(applicationContext)      // finish videos left from last time
-        tab = Store.int("tab3", 0).coerceIn(0, T_SETTINGS)
+        tab = Store.int("tab3", if (Brand.htr) T_SURVEY else 0).coerceIn(0, T_SETTINGS)
         showTab(tab)
         if (savedInstanceState == null) handleIntent(intent)
 
@@ -427,10 +427,11 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
 
     private fun drawTabs() {
         tabRow.removeAllViews()
-        tabNames.forEachIndexed { i, s -> tabRow.addView(chip(s, i == tab && back == null) { showTab(i) }) }
+        tabNames.forEachIndexed { i, s -> if (!(Brand.htr && i == T_HEALTH)) tabRow.addView(chip(s, i == tab && back == null) { showTab(i) }) }
     }
 
-    fun showTab(i: Int) {
+    fun showTab(i0: Int) {
+        val i = if (Brand.htr && i0 == T_HEALTH) T_SURVEY else i0
         tab = i
         Store.setInt("tab3", i)
         when (i) {
@@ -886,7 +887,7 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
         if (!hasLoc()) { need.add(Manifest.permission.ACCESS_FINE_LOCATION); need.add(Manifest.permission.ACCESS_COARSE_LOCATION) }
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             need.add(Manifest.permission.POST_NOTIFICATIONS)
-        if (Build.VERSION.SDK_INT >= 29 && !stepsAllowed() && hasStepSensor()) need.add(Manifest.permission.ACTIVITY_RECOGNITION)
+        if (!Brand.htr && Build.VERSION.SDK_INT >= 29 && !stepsAllowed() && hasStepSensor()) need.add(Manifest.permission.ACTIVITY_RECOGNITION)
         if (Build.VERSION.SDK_INT >= 23 && (!hasLoc() || (need.isNotEmpty() && !Store.bool("askedTrack", false)))) {
             Store.setBool("askedTrack", true)
             requestPermissions(need.toTypedArray(), REQ_TRACK)
@@ -930,7 +931,7 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
             ui {
                 if (why.isNotEmpty()) { toast("Could not export: $why"); return@ui }
                 fun send() = try {
-                    val uri = androidx.core.content.FileProvider.getUriForFile(this, "com.yogi.map.files", f)
+                    val uri = androidx.core.content.FileProvider.getUriForFile(this, Brand.auth, f)
                     startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Send $name"))
                 } catch (e: Exception) { toast("Could not send: ${e.message}") }
                 if (share) { send(); return@ui }
@@ -959,7 +960,7 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
             val dir = File(cacheDir, "share"); dir.mkdirs()
             val f = File(dir, name.replace(Regex("[^A-Za-z0-9._ -]"), "_"))
             f.writeBytes(bytes)
-            val uri = androidx.core.content.FileProvider.getUriForFile(this, "com.yogi.map.files", f)
+            val uri = androidx.core.content.FileProvider.getUriForFile(this, Brand.auth, f)
             startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Share $name"))
         } catch (e: Exception) { toast("Could not share: ${e.message}") }
@@ -986,7 +987,7 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
             val f = Db.photoFile("${id}_${System.currentTimeMillis()}.jpg")
             cameraFile = f
             photoTarget = done
-            val uri = androidx.core.content.FileProvider.getUriForFile(this, "com.yogi.map.files", f)
+            val uri = androidx.core.content.FileProvider.getUriForFile(this, Brand.auth, f)
             val i = Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE).putExtra(android.provider.MediaStore.EXTRA_OUTPUT, uri)
                 .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
             @Suppress("DEPRECATION")
@@ -1009,7 +1010,7 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
             val f = Db.photoFile("${id}_${System.currentTimeMillis()}.mp4")
             cameraFile = f
             photoTarget = done
-            val uri = androidx.core.content.FileProvider.getUriForFile(this, "com.yogi.map.files", f)
+            val uri = androidx.core.content.FileProvider.getUriForFile(this, Brand.auth, f)
             @Suppress("DEPRECATION")
             startActivityForResult(Intent(android.provider.MediaStore.ACTION_VIDEO_CAPTURE).putExtra(android.provider.MediaStore.EXTRA_OUTPUT, uri)
                 .putExtra(android.provider.MediaStore.EXTRA_VIDEO_QUALITY, 1)
@@ -1134,12 +1135,12 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
                     else {
                         val res = Files.parse(txt)
                         if (res.points.isEmpty() && res.tracks.isEmpty())
-                            throw java.io.IOException("Yogi Map opens KML, KMZ, GPX and CSV files. Nothing it knows was found in this one.")
+                            throw java.io.IOException("${Brand.name} opens KML, KMZ, GPX and CSV files. Nothing it knows was found in this one.")
                         show = { finishImport(res) }
                     }
                 }
             } catch (e: OutOfMemoryError) { err = "The file is too big for this phone's memory." }
-            catch (e: SecurityException) { err = "Android did not allow Yogi Map to read this file. Open it from Yogi Map instead: Tools → Open KML / KMZ." }
+            catch (e: SecurityException) { err = "Android did not allow ${Brand.name} to read this file. Open it from the app instead: Tools → Open KML / KMZ." }
             catch (e: Throwable) { err = e.message ?: "The file could not be read" }
             val go = show; val why = err
             ui {

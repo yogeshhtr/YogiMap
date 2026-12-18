@@ -34,20 +34,24 @@ jobs:
       - name: Build APK
         run: |
           set -o pipefail
-          if ! ./gradlew testReleaseUnitTest lintRelease assembleRelease --stacktrace 2>&1 | tee build.log; then
+          if ! ./gradlew testYogiReleaseUnitTest lintYogiRelease assembleYogiRelease assembleHtrRelease --stacktrace 2>&1 | tee build.log; then
             # show compile and lint errors as annotations on the run page
             grep -E "^e: |Test.* FAILED|AssertionError|Exception at |Caused by: |\\[NewApi\\]|\\[StringFormat|: error:|Error: |What went wrong" -A2 build.log | head -40 | while IFS= read -r l; do echo "::error::$l"; done
             exit 1
           fi
 
       - name: Name the APK
-        run: cp app/build/outputs/apk/release/app-release.apk YogiMap.apk
+        run: |
+          cp app/build/outputs/apk/yogi/release/app-yogi-release.apk YogiMap.apk
+          cp app/build/outputs/apk/htr/release/app-htr-release.apk HTRMap.apk
 
       - name: Upload APK (artifact)
         uses: actions/upload-artifact@v4
         with:
           name: YogiMap-apk
-          path: YogiMap.apk
+          path: |
+            YogiMap.apk
+            HTRMap.apk
           retention-days: 30
 
       - name: Publish release
@@ -55,7 +59,9 @@ jobs:
         with:
           tag_name: v${{ github.run_number }}
           name: Yogi Map v${{ github.run_number }}
-          files: YogiMap.apk
+          files: |
+            YogiMap.apk
+            HTRMap.apk
           make_latest: true
 
   # runs the finished app on an emulator: opens a KML, saves, taps around at random, and shrinks a real video
