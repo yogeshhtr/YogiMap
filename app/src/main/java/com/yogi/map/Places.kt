@@ -22,7 +22,7 @@ fun MainActivity.placesPanel(): Unit = panel("My places") { b ->
             if (l == null) toast(if (hasLoc()) "Waiting for GPS…" else "Allow location first")
             else editPoint(null, l.latitude, l.longitude, if (l.hasAltitude()) l.altitude else Double.NaN)
         },
-        "＋ Map centre" to { val c = map.mapCenter; editPoint(null, c.latitude, c.longitude, Double.NaN) }, color = C.ACCENT, textColor = 0xFFFFFFFF.toInt()))
+        "👆 Tap on map" to { pickOnMap("the place") { p -> editPoint(null, p.lat, p.lon, p.alt) } }, color = C.ACCENT, textColor = 0xFFFFFFFF.toInt()))
     top.addView(buttons("📥 Import" to { importFile() }, "📤 Export" to { exportAll() }).lin(t = dp(6)))
     b.addView(top)
 

@@ -286,9 +286,20 @@ class SurveyOverlay(private val act: MainActivity) : Overlay() {
     }
 
     override fun onSingleTapConfirmed(e: MotionEvent, map: MapView): Boolean {
-        if (act.capturing || act.measuring || !Store.bool("showSurvey", true)) return false
         val g = map.projection.fromPixels(e.x.toInt(), e.y.toInt())
         val tol = 26.0 / map.projection.metersToPixels(1f) * map.context.resources.displayMetrics.density
+        val pick = act.pickTap
+        if (pick != null) {          // choosing a point: snap to the nearest corner of the project
+            var bp: SPt? = null; var bf: Feature? = null; var bd = tol
+            if (Store.bool("showSurvey", true)) for (f in Survey.features) for (s in f.pts) {
+                val dd = Geo.distance(g.latitude, g.longitude, s.lat, s.lon)
+                if (dd < bd) { bd = dd; bp = s; bf = f }
+            }
+            val p = bp ?: return false
+            pick(Pick("📐 " + bf!!.name, p.lat, p.lon, p.alt))
+            return true
+        }
+        if (act.capturing || act.measuring || !Store.bool("showSurvey", true)) return false
         var best: Feature? = null; var bd = tol
         for (f in Survey.features) for (s in f.pts) {
             val dd = Geo.distance(g.latitude, g.longitude, s.lat, s.lon)

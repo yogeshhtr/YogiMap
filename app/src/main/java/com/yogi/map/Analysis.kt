@@ -338,15 +338,9 @@ fun MainActivity.losPanel() {
         ha.inputType = num; hb.inputType = num; fq.inputType = num
         val pv = ProfileView(this)
         val res = vbox()
-        fun pick(setA: Boolean) {
-            val list = ArrayList<Triple<String, Double, Double>>()
-            loc?.let { list.add(Triple("📍 My GPS position", it.latitude, it.longitude)) }
-            val m = map.mapCenter; list.add(Triple("✛ Map centre", m.latitude, m.longitude))
-            for (f in Survey.features) if (f.type == 0) list.add(Triple("📐 " + f.name, f.pts[0].lat, f.pts[0].lon))
-            for (p in Db.points) list.add(Triple("⭐ " + p.name, p.lat, p.lon))
-            AlertDialog.Builder(this).setTitle(if (setA) "Point A" else "Point B").setItems(list.map { it.first }.toTypedArray()) { _, w ->
-                if (setA) { a = list[w]; btnA.text = "A: " + list[w].first } else { bb = list[w]; btnB.text = "B: " + list[w].first }
-            }.setNegativeButton("Cancel", null).show()
+        fun pick(setA: Boolean) = choosePoint(if (setA) "point A" else "point B") { p ->
+            val t = Triple(p.name, p.lat, p.lon)
+            if (setA) { a = t; btnA.text = "A: " + p.name } else { bb = t; btnB.text = "B: " + p.name }
         }
         btnA.setOnClickListener { pick(true) }; btnB.setOnClickListener { pick(false) }
         c.addView(btnA); c.addView(btnB.lin(t = dp(6)))

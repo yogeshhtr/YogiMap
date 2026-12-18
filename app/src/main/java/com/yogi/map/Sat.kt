@@ -152,20 +152,20 @@ fun MainActivity.satellitePanel(): Unit = panel("Satellite") { b ->
     fun drawWhere() {
         where.removeAllViews()
         if (loc != null) where.addView(chip("📍 My location", useMe) { useMe = true; Store.setBool("satUseMe", true); drawWhere() })
-        where.addView(chip("✛ Map centre", !useMe) { useMe = false; Store.setBool("satUseMe", false); drawWhere() })
+        where.addView(chip("👆 Tap on map", !useMe) { useMe = false; Store.setBool("satUseMe", false); drawWhere() })
     }
     drawWhere()
     pc.addView(where.lin(t = dp(4)))
-    fun here(): DoubleArray { val l = loc; if (useMe && l != null) return doubleArrayOf(l.latitude, l.longitude); val c = map.mapCenter; return doubleArrayOf(c.latitude, c.longitude) }
-    pc.addView(buttons("🌦 Weather" to { val p = here(); weatherPanel(p[0], p[1]) }, "🌊 River flow" to { val p = here(); riverPanel(p[0], p[1]) }).lin(t = dp(6)))
-    pc.addView(buttons("🌧 Rainfall history" to { val p = here(); rainPanel(p[0], p[1]) }, "😷 Air quality" to { val p = here(); airPanel(p[0], p[1]) }).lin(t = dp(6)))
-    pc.addView(buttons("☀ Sun & daylight" to { val p = here(); sunPanel(p[0], p[1]) }, "⛰ Terrain here" to { val p = here(); showPoint(p[0], p[1], "Terrain") }).lin(t = dp(6)))
+    fun here(f: (Double, Double) -> Unit) { val l = loc; if (useMe && l != null) f(l.latitude, l.longitude) else pickOnMap("the place") { p -> f(p.lat, p.lon) } }
+    pc.addView(buttons("🌦 Weather" to { here { la, lo -> weatherPanel(la, lo) } }, "🌊 River flow" to { here { la, lo -> riverPanel(la, lo) } }).lin(t = dp(6)))
+    pc.addView(buttons("🌧 Rainfall history" to { here { la, lo -> rainPanel(la, lo) } }, "😷 Air quality" to { here { la, lo -> airPanel(la, lo) } }).lin(t = dp(6)))
+    pc.addView(buttons("☀ Sun & daylight" to { here { la, lo -> sunPanel(la, lo) } }, "⛰ Terrain here" to { here { la, lo -> showPoint(la, lo, "Terrain") } }).lin(t = dp(6)))
     b.addView(pc)
 
     // -- terrain analysis
     val tc = card()
     tc.addView(label("TERRAIN ANALYSIS (30 m ELEVATION MODEL)", 13f, C.SUB, true))
-    tc.addView(buttons("💧 Catchment" to { val p = here(); catchmentPanel(p[0], p[1]) }, "📈 Profile" to { profileChooser() }).lin(t = dp(6)))
+    tc.addView(buttons("💧 Catchment" to { here { la, lo -> catchmentPanel(la, lo) } }, "📈 Profile" to { profileChooser() }).lin(t = dp(6)))
     tc.addView(buttons("🏞 Volume / capacity" to { volumePanel() }, "👁 Line of sight" to { losPanel() }).lin(t = dp(6)))
     tc.addView(label("Catchment uses the selected place as the outlet: put the crosshair or yourself on the river.", 12f, C.SUB).lin(t = dp(6)))
     b.addView(tc)
@@ -188,11 +188,12 @@ fun MainActivity.profileChooser() {
     if (measurePts.size >= 2) { names.add("📏 Current measurement"); paths.add(measurePts.map { doubleArrayOf(it.latitude, it.longitude) }) }
     for (f in Survey.features) if (f.type >= 1) { names.add("📐 " + f.name); paths.add(f.pts.map { doubleArrayOf(it.lat, it.lon) }) }
     for (t in Db.tracks.take(30)) { names.add("🥾 " + t.name); paths.add(Db.trackPoints(t.id).map { doubleArrayOf(it.lat, it.lon) }) }
-    val l = loc; val c = map.mapCenter
-    if (l != null) { names.add("📍 Me → map centre"); paths.add(listOf(doubleArrayOf(l.latitude, l.longitude), doubleArrayOf(c.latitude, c.longitude))) }
-    if (names.isEmpty()) { toast("Draw a line in Survey or Measure first"); return }
+    names.add(0, "👆 Two points on the map")
     android.app.AlertDialog.Builder(this).setTitle("Profile of")
-        .setItems(names.toTypedArray()) { _, w -> profilePanel(names[w].drop(2).trim(), paths[w]) }
+        .setItems(names.toTypedArray()) { _, w ->
+            if (w == 0) choosePoint("the start") { a -> choosePoint("the end") { b -> profilePanel(a.name + " → " + b.name, listOf(doubleArrayOf(a.lat, a.lon), doubleArrayOf(b.lat, b.lon))) } }
+            else profilePanel(names[w].drop(2).trim(), paths[w - 1])
+        }
         .setNegativeButton("Cancel", null).show()
 }
 

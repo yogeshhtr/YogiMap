@@ -150,7 +150,7 @@ class KmlOverlay(private val act: MainActivity) : Overlay() {
     }
 
     override fun onSingleTapConfirmed(e: MotionEvent, map: MapView): Boolean {
-        if (act.capturing || act.measuring || act.hasTemp("pin")) return false
+        if (act.pickTap == null && (act.capturing || act.measuring || act.hasTemp("pin"))) return false
         val g = map.projection.fromPixels(e.x.toInt(), e.y.toInt())
         val tol = 18.0 * map.context.resources.displayMetrics.density / map.projection.metersToPixels(1f)
         val my = 111320.0; val mx = 111320.0 * Math.cos(Math.toRadians(g.latitude))
@@ -173,6 +173,12 @@ class KmlOverlay(private val act: MainActivity) : Overlay() {
             }
         }
         val i = best ?: return false
+        act.pickTap?.let { pick ->     // choosing a point: snap to the nearest corner of the drawing
+            var k = 0; var kd = Double.MAX_VALUE
+            for (j in i.lat.indices) { val d = Math.hypot((i.lon[j] - g.longitude) * mx, (i.lat[j] - g.latitude) * my); if (d < kd) { kd = d; k = j } }
+            pick(Pick("📄 " + KmlLayers.itemName(i), i.lat[k], i.lon[k], if (i.alt[k] == 0.0) Double.NaN else i.alt[k]))
+            return true
+        }
         act.kmlItemPanel(bl ?: return false, i)
         return true
     }

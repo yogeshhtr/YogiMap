@@ -80,6 +80,14 @@ class SmokeTest {
         Projects.open(Projects.list.first()); assertEquals(0, Survey.features.size)
         Projects.open(mine); assertEquals(3, Survey.features.size); assertEquals(p.photo, Survey.features.first { it.type == 0 }.photo)
 
+        // choosing a point by tapping the map
+        var got: Pick? = null
+        a.pickOnMap("test") { got = it }; idle()
+        assertTrue(a.pickTap != null)
+        a.pickTap!!(Pick("👆 Point on map", 27.5, 86.7, Double.NaN)); idle()
+        assertEquals(27.5, got!!.lat, 1e-9); assertTrue(a.pickTap == null)
+        a.hydroPanel(); idle()
+
         // a KML drawing
         val k = Export.kml(Export.collect(true, false, false)).toByteArray()
         a.showKml("t", "t.kml", Kml.open(k), emptyList()); idle()

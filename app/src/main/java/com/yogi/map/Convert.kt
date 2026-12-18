@@ -112,7 +112,7 @@ fun MainActivity.converterPanel(): Unit = panel("Coordinate converter", sub = tr
         }
         inCard.addView(buttons("📍 My GPS" to {
             val l = loc; if (l == null) toast("No GPS yet") else { lat = l.latitude; lon = l.longitude; showResult() }
-        }, "✛ Map centre" to { val c = map.mapCenter; lat = c.latitude; lon = c.longitude; showResult() }).lin(t = dp(6)))
+        }, "👆 Tap on map" to { pickOnMap("the point") { p -> lat = p.lat; lon = p.lon; showResult() } }).lin(t = dp(6)))
     }
     drawInput()
     showResult()
@@ -222,14 +222,22 @@ fun MainActivity.unitsPanel(): Unit = panel("Unit converter", sub = true) { b ->
 
 // ================================================================ COGO inverse: distance and bearing between two points
 
-private class Pick(val name: String, val lat: Double, val lon: Double, val alt: Double)
+/** A chosen point. alt = NaN when not known (the terrain model is used then). */
+class Pick(val name: String, val lat: Double, val lon: Double, val alt: Double)
 
-private fun MainActivity.pickList(): List<Pick> {
+/** Asks for a point: tap it on the map, or take my GPS position, a project point or a place. */
+fun MainActivity.choosePoint(what: String, done: (Pick) -> Unit) {
+    val list = pickList()
+    val names = listOf("👆 Tap it on the map") + list.map { it.name }
+    android.app.AlertDialog.Builder(this).setTitle("Choose $what")
+        .setItems(names.toTypedArray()) { _, w -> if (w == 0) pickOnMap(what, done) else done(list[w - 1]) }
+        .setNegativeButton("Cancel", null).show()
+}
+
+fun MainActivity.pickList(): List<Pick> {
     val out = ArrayList<Pick>()
     val l = loc
     if (l != null) out.add(Pick("📍 My GPS position", l.latitude, l.longitude, Fix.alt(l)))
-    val c = map.mapCenter
-    out.add(Pick("✛ Map centre (crosshair)", c.latitude, c.longitude, Double.NaN))
     for (f in Survey.features) if (f.type == 0) out.add(Pick("📐 " + f.name, f.pts[0].lat, f.pts[0].lon, f.pts[0].alt))
     for (p in Db.points) out.add(Pick("⭐ " + p.name, p.lat, p.lon, p.alt))
     return out
@@ -281,12 +289,7 @@ fun MainActivity.cogoPanel() {
             out.addView(buttons("📋 Copy" to { copy(rows.joinToString("\n") { it.first + ": " + it.second }) },
                 "🗺 Show" to { zoomTo(pts) }).lin(t = dp(8)))
         }
-        fun choose(setA: Boolean) {
-            val list = pickList()
-            android.app.AlertDialog.Builder(this).setTitle(if (setA) "Point A" else "Point B")
-                .setItems(list.map { it.name }.toTypedArray()) { _, w -> if (setA) a = list[w] else b2 = list[w]; calc() }
-                .setNegativeButton("Cancel", null).show()
-        }
+        fun choose(setA: Boolean) = choosePoint(if (setA) "point A" else "point B") { p -> if (setA) a = p else b2 = p; calc() }
         btnA.setOnClickListener { choose(true) }
         btnB.setOnClickListener { choose(false) }
         c.addView(btnA); c.addView(btnB.lin(t = dp(6)))
@@ -361,12 +364,7 @@ fun MainActivity.hydroPanel() {
                 }
             }
         }
-        fun choose(intake: Boolean) {
-            val list = pickList()
-            android.app.AlertDialog.Builder(this).setTitle(if (intake) "Intake" else "Powerhouse")
-                .setItems(list.map { it.name }.toTypedArray()) { _, w -> if (intake) a = list[w] else b2 = list[w]; calc() }
-                .setNegativeButton("Cancel", null).show()
-        }
+        fun choose(intake: Boolean) = choosePoint(if (intake) "the intake" else "the powerhouse") { p -> if (intake) a = p else b2 = p; calc() }
         btnA.setOnClickListener { choose(true) }; btnB.setOnClickListener { choose(false) }
         c.addView(btnA.lin(t = dp(8))); c.addView(btnB.lin(t = dp(6)))
         c.addView(q.lin(t = dp(8))); c.addView(eff.lin(t = dp(6))); c.addView(loss.lin(t = dp(6))); c.addView(pf.lin(t = dp(6)))

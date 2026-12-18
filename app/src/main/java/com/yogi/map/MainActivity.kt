@@ -104,6 +104,10 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
     var autoHook: ((Location) -> Unit)? = null
     /** Map taps go here while drawing a survey line or area. */
     var captureTap: ((GeoPoint) -> Unit)? = null
+    /** Set while the person is choosing a point on the map. */
+    var pickTap: ((Pick) -> Unit)? = null
+    private var pickBanner: View? = null
+    private var pickSheet = 1
     var capturing = false
     /** Keeps the screen on (following a layout, recording a voice note). */
     var keepOn = false
@@ -206,6 +210,7 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
             override fun handleOnBackPressed() {
                 val b = back
                 when {
+                    pickTap != null -> cancelPick()
                     b != null -> b()
                     sheetState == 2 && !wide() -> setSheet(1)
                     else -> finish()
@@ -614,7 +619,7 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
         m.title = title
         m.setAnchor(Marker.ANCHOR_CENTER, if (bottom) Marker.ANCHOR_BOTTOM else Marker.ANCHOR_CENTER)
         m.setInfoWindow(null)
-        m.setOnMarkerClickListener { _, _ -> onTap(); true }
+        m.setOnMarkerClickListener { mk, _ -> val pk = pickTap; if (pk != null) pk(Pick("📍 " + mk.title.ifBlank { "Point" }, mk.position.latitude, mk.position.longitude, Double.NaN)) else onTap(); true }
         return m
     }
 
@@ -672,7 +677,36 @@ class MainActivity : AppCompatActivity(), LocationListener, SensorEventListener 
         map.post { map.zoomToBoundingBox(bb.increaseByScale(1.3f), true, dp(40)) }
     }
 
+    /** Lets the person tap a point on the map; tapping a saved point or a drawing snaps to it. */
+    fun pickOnMap(what: String, done: (Pick) -> Unit) {
+        cancelPick()
+        pickSheet = sheetState
+        setSheet(0)
+        val bar = label("👆 Tap $what on the map      ✕", 17f, Color.WHITE, true).apply {
+            gravity = Gravity.CENTER
+            background = ripple(C.ACCENT, 20f)
+            elevation = dpf(8f)
+            setPadding(dp(18), dp(12), dp(18), dp(12))
+            setOnClickListener { cancelPick() }
+        }
+        root.addView(bar, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.CENTER_HORIZONTAL).also { it.topMargin = if (wide()) dp(14) else dp(72); it.leftMargin = dp(12); it.rightMargin = dp(12) })
+        pickBanner = bar
+        pickTap = { p ->
+            cancelPick()
+            setTemp("pin", listOf(marker(p.lat, p.lon, Pins.pin(this, C.ACCENT)) {}))
+            done(p)
+        }
+    }
+
+    fun cancelPick() {
+        if (pickTap == null) return
+        pickTap = null
+        pickBanner?.let { root.removeView(it) }; pickBanner = null
+        setSheet(maxOf(pickSheet, 1))
+    }
+
     private fun onMapTap(p: GeoPoint, long: Boolean) {
+        pickTap?.let { it(Pick("👆 Point on map", p.latitude, p.longitude, Double.NaN)); return }
         captureTap?.let { it(p); return }
         if (measuring) { measurePts.add(p); measureChanged?.invoke(); return }
         if (!long && hasTemp("pin")) { setTemp("pin", null); showTab(tab); return }

@@ -404,15 +404,8 @@ fun MainActivity.compassPanel(): Unit = panel("Compass") { b ->
     onLeave = { compassLive = null }
 }
 
-fun MainActivity.chooseTarget() {
-    val names = ArrayList<String>(); val tgts = ArrayList<Triple<String, Double, Double>>()
-    for (p in Db.points) { names.add("⭐ " + p.name); tgts.add(Triple(p.name, p.lat, p.lon)) }
-    for (f in Survey.features) if (f.type == 0) { names.add("📍 " + f.name); tgts.add(Triple(f.name, f.pts[0].lat, f.pts[0].lon)) }
-    val c = map.mapCenter
-    names.add(0, "✛ Centre of the map"); tgts.add(0, Triple("Map centre", c.latitude, c.longitude))
-    android.app.AlertDialog.Builder(this).setTitle("Point the compass at")
-        .setItems(names.toTypedArray()) { _, w -> compassTarget = tgts[w] }
-        .setNegativeButton("Cancel", null).show()
+fun MainActivity.chooseTarget() = choosePoint("where the compass points") { p ->
+    compassTarget = Triple(p.name.replace(Regex("^\\W+"), "").ifBlank { "Point" }, p.lat, p.lon)
 }
 
 // ---------------------------------------------------------------- tools
@@ -447,7 +440,7 @@ fun MainActivity.toolsPanel(): Unit = panel("Tools") { b ->
     tool("📂", "Open KML / KMZ, GPX or CSV", "Drawings from Google Earth, AutoCAD, QGIS; places and tracks") { importFile() }
     tool("📤", "Export for GIS / AutoCAD", "Shapefile, DXF, GeoJSON, KML, CSV") { exportDialog() }
     tool("🌏", "Open in Google Earth app", "Your survey, places and tracks as KML") { openInGoogleEarth() }
-    tool("💧", "Catchment (watershed)", "Area draining to the map centre, Tc, export") { val c = map.mapCenter; catchmentPanel(c.latitude, c.longitude) }
+    tool("💧", "Catchment (watershed)", "Tap the river point: area draining to it, Tc, export") { pickOnMap("the river point (outlet)") { p -> catchmentPanel(p.lat, p.lon) } }
     tool("🏞", "Volume / reservoir capacity", "Cut/fill and area–capacity curve of a survey area") { volumePanel() }
     tool("👁", "Line of sight / radio link", "Visibility over terrain with Fresnel zone") { losPanel() }
     tool("📈", "Elevation profile", "Along a line, track or measurement") { profileChooser() }
