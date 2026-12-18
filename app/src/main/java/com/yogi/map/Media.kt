@@ -170,12 +170,15 @@ object Videos {
             val side = minOf(w, h)
             // already about as small as it would get
             if (side <= shortSide && ms > 0 && src.length() * 8 * 1000 / ms < bitrate * 13L / 10) { done(false); return }
+            // never aim above 60 % of what the video already uses, so a small video does not grow
+            val srcBps = if (ms > 0) src.length() * 8 * 1000 / ms else Long.MAX_VALUE
+            val target = minOf(bitrate.toLong(), srcBps * 6 / 10).coerceAtLeast(250_000L).toInt()
             val item = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(src)))
             if (side > shortSide) {
                 val outH = (h.toLong() * shortSide / side).toInt() / 2 * 2
                 item.setEffects(Effects(emptyList(), listOf(Presentation.createForHeight(outH))))
             }
-            val enc = DefaultEncoderFactory.Builder(ctx).setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(bitrate).build()).build()
+            val enc = DefaultEncoderFactory.Builder(ctx).setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(target).build()).build()
             Transformer.Builder(ctx).setVideoMimeType(MimeTypes.VIDEO_H264).setAudioMimeType(MimeTypes.AUDIO_AAC).setEncoderFactory(enc)
                 .addListener(object : Transformer.Listener {
                     override fun onCompleted(composition: Composition, exportResult: ExportResult) { done(true) }
